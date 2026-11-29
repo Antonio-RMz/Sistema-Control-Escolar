@@ -785,6 +785,8 @@ class CalificacionesService:
             'nombre': CalificacionesService.NOMBRES_PERIODO_BTI[periodo],
             'conceptos': [{'concepto': f['concepto'], 'porcentaje': float(f['porcentaje'])} for f in filas],
             'propuestos': propuestos,
+            # Con alguna calificación ya capturada, los conceptos y porcentajes ya no se pueden cambiar
+            'con_capturas': any(v is not None for fila in puntajes.values() for v in fila),
             'puntajes': puntajes,
         }
 
@@ -826,6 +828,25 @@ class CalificacionesService:
         puntajes_in = criterios.get('puntajes') or {}
         if not isinstance(puntajes_in, dict):
             return "Los puntajes de los alumnos no tienen el formato esperado."
+
+        # Los conceptos solo se cambian mientras no haya calificaciones capturadas en este parcial
+        cursor.execute("""
+            SELECT COUNT(*) AS n FROM tb_eval_puntajes p
+            JOIN tb_eval_criterios c ON c.id = p.id_criterio
+            WHERE c.id_grupo = %s AND c.id_materia = %s AND c.periodo = %s AND p.puntaje IS NOT NULL
+        """, (id_grupo, id_materia, periodo))
+        fila_n = cursor.fetchone() or {}
+        hay_guardadas = int((fila_n.get('n') if isinstance(fila_n, dict) else fila_n[0]) or 0) > 0
+        # Si en este guardado se borran todas las calificaciones, sí se permite cambiar los conceptos
+        # (no con prórroga de solo faltantes: lo ya enviado conserva sus calificaciones)
+        borra_todas = solo_faltantes != periodo and not any(
+            v is not None and str(v).strip() != '' for fila in puntajes_in.values() for v in (fila or []))
+        if hay_guardadas and not borra_todas:
+            actuales = [(f['concepto'], Decimal(str(f['porcentaje'])).quantize(Decimal('0.01')))
+                        for f in CalificacionesService._filas_criterios(cursor, id_grupo, id_materia, periodo)]
+            if actuales != list(zip(nombres, pesos)):
+                return ("Ya hay calificaciones capturadas en este parcial: los conceptos y porcentajes ya no se pueden "
+                        "cambiar. Para cambiarlos, primero borra las calificaciones capturadas.")
 
         # Conceptos: se actualizan por posición; los que sobran se borran (con sus puntajes)
         cursor.execute("""
