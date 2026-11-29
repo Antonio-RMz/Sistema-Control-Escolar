@@ -1,5 +1,6 @@
 from app.config.conexion import get_connection
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 import pymysql
 import unicodedata
 import re
@@ -711,6 +712,185 @@ class CalificacionesService:
                            'semestral': 'examen semestral', 'extraordinario': 'extraordinario'}
     _envios_disponible = None
 
+    # ---------------------------------------------------------------------------------------------
+    # Conceptos de evaluación con porcentaje (BTI, parciales 1 a 3)
+    # El docente define los conceptos del parcial (deben sumar 100%) y captura el puntaje 0-100 de
+    # cada alumno; el parcial se calcula aquí (scripts/2026-11-29_criterios_evaluacion_bti.sql).
+    # ---------------------------------------------------------------------------------------------
+    PERIODOS_CRITERIOS = ('p1', 'p2', 'p3')
+    COLUMNA_PERIODO = {'p1': 'parcial1', 'p2': 'parcial2', 'p3': 'parcial3'}
+    MAX_CONCEPTOS = 10
+    _criterios_disponible = None
+
+    @staticmethod
+    def criterios_disponible(cursor):
+        """True si ya existen tb_eval_criterios y tb_eval_puntajes."""
+        if not CalificacionesService._criterios_disponible:
+            cursor.execute("""
+                SELECT COUNT(*) AS n FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('tb_eval_criterios', 'tb_eval_puntajes')
+            """)
+            fila = cursor.fetchone()
+            n = fila['n'] if isinstance(fila, dict) else (fila[0] if fila else 0)
+            CalificacionesService._criterios_disponible = int(n or 0) == 2
+        return CalificacionesService._criterios_disponible
+
+    @staticmethod
+    def calificacion_por_criterios(puntajes, porcentajes):
+        """Pondera puntajes 0-100 y devuelve el parcial entero en escala de 10, o None si falta algún puntaje.
+        Redondeo: .5 se queda abajo y más de .5 sube (8.5 → 8, 8.6 → 9)."""
+        if not porcentajes or len(puntajes) != len(porcentajes) or any(p is None for p in puntajes):
+            return None
+        escala10 = sum(Decimal(str(p)) * Decimal(str(w)) for p, w in zip(puntajes, porcentajes)) / Decimal(1000)
+        entero = int(escala10)   # escala10 >= 0, así que int() es el piso
+        return entero + 1 if escala10 - entero > Decimal('0.5') else entero
+
+    @staticmethod
+    def _filas_criterios(cursor, id_grupo, id_materia, periodo):
+        cursor.execute("""
+            SELECT id, orden, concepto, porcentaje FROM tb_eval_criterios
+            WHERE id_grupo = %s AND id_materia = %s AND periodo = %s ORDER BY orden
+        """, (id_grupo, id_materia, periodo))
+        return cursor.fetchall()
+
+    @staticmethod
+    def get_criterios_periodo(cursor, id_grupo, id_materia, periodo):
+        """Conceptos del parcial y puntajes por alumno. Si el parcial aún no tiene conceptos, se proponen
+        los del parcial anterior más cercano (propuestos=True, sin puntajes)."""
+        filas = CalificacionesService._filas_criterios(cursor, id_grupo, id_materia, periodo)
+        propuestos = False
+        if not filas:
+            idx = CalificacionesService.PERIODOS_CRITERIOS.index(periodo)
+            for previo in reversed(CalificacionesService.PERIODOS_CRITERIOS[:idx]):
+                filas = CalificacionesService._filas_criterios(cursor, id_grupo, id_materia, previo)
+                if filas:
+                    propuestos = True
+                    break
+
+        puntajes = {}
+        if filas and not propuestos:
+            posicion = {f['id']: i for i, f in enumerate(filas)}
+            ids = list(posicion)
+            cursor.execute(f"""
+                SELECT id_criterio, idAlumno, puntaje FROM tb_eval_puntajes
+                WHERE id_criterio IN ({', '.join(['%s'] * len(ids))})
+            """, ids)
+            for p in cursor.fetchall():
+                fila = puntajes.setdefault(str(p['idAlumno']), [None] * len(filas))
+                fila[posicion[p['id_criterio']]] = float(p['puntaje']) if p['puntaje'] is not None else None
+
+        return {
+            'periodo': periodo,
+            'nombre': CalificacionesService.NOMBRES_PERIODO_BTI[periodo],
+            'conceptos': [{'concepto': f['concepto'], 'porcentaje': float(f['porcentaje'])} for f in filas],
+            'propuestos': propuestos,
+            'puntajes': puntajes,
+        }
+
+    @staticmethod
+    def _guardar_criterios(cursor, id_grupo, id_materia, id_docente, criterios, calificaciones, periodos_abiertos,
+                           solo_faltantes=None):
+        """Guarda conceptos y puntajes del parcial y pone en cada alumno de `calificaciones` el parcial calculado
+        (o el que ya tenía, si le falta algún puntaje). Devuelve un mensaje de error o None."""
+        if not CalificacionesService.criterios_disponible(cursor):
+            return ("Falta preparar la base de datos para los conceptos de evaluación "
+                    "(scripts/2026-11-29_criterios_evaluacion_bti.sql). Avisa a la administración.")
+        periodo = criterios.get('periodo')
+        if periodo not in CalificacionesService.PERIODOS_CRITERIOS:
+            return "El periodo de evaluación no es válido."
+        if periodo not in periodos_abiertos:
+            return f"El {CalificacionesService.NOMBRES_PERIODO_BTI[periodo]} no está abierto para captura."
+
+        conceptos = criterios.get('conceptos') or []
+        if not 1 <= len(conceptos) <= CalificacionesService.MAX_CONCEPTOS:
+            return f"Agrega entre 1 y {CalificacionesService.MAX_CONCEPTOS} conceptos de evaluación."
+        nombres, pesos = [], []
+        for c in conceptos:
+            nombre = str(c.get('concepto') or '').strip()
+            if not nombre:
+                return "Cada concepto de evaluación necesita un nombre."
+            if len(nombre) > 80:
+                return f"El concepto «{nombre[:30]}…» es muy largo (máximo 80 caracteres)."
+            try:
+                peso = Decimal(str(c.get('porcentaje'))).quantize(Decimal('0.01'))
+            except (InvalidOperation, TypeError, ValueError):
+                return f"El porcentaje de «{nombre}» no es un número válido."
+            if peso <= 0 or peso > 100:
+                return f"El porcentaje de «{nombre}» debe ser mayor que 0 y como máximo 100."
+            nombres.append(nombre)
+            pesos.append(peso)
+        if sum(pesos) != Decimal(100):
+            return f"Los porcentajes de los conceptos deben sumar 100% (ahora suman {float(sum(pesos)):g}%)."
+
+        puntajes_in = criterios.get('puntajes') or {}
+        if not isinstance(puntajes_in, dict):
+            return "Los puntajes de los alumnos no tienen el formato esperado."
+
+        # Conceptos: se actualizan por posición; los que sobran se borran (con sus puntajes)
+        cursor.execute("""
+            SELECT id, orden FROM tb_eval_criterios WHERE id_grupo = %s AND id_materia = %s AND periodo = %s
+        """, (id_grupo, id_materia, periodo))
+        id_por_orden = {f['orden']: f['id'] for f in cursor.fetchall()}
+        ids_criterio = []
+        for orden, (nombre, peso) in enumerate(zip(nombres, pesos)):
+            if orden in id_por_orden:
+                cursor.execute("""
+                    UPDATE tb_eval_criterios SET concepto = %s, porcentaje = %s, id_docente = %s WHERE id = %s
+                """, (nombre, peso, id_docente, id_por_orden[orden]))
+                ids_criterio.append(id_por_orden[orden])
+            else:
+                cursor.execute("""
+                    INSERT INTO tb_eval_criterios (id_grupo, id_materia, periodo, orden, concepto, porcentaje, id_docente)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """, (id_grupo, id_materia, periodo, orden, nombre, peso, id_docente))
+                ids_criterio.append(cursor.lastrowid)
+        cursor.execute("""
+            DELETE FROM tb_eval_criterios WHERE id_grupo = %s AND id_materia = %s AND periodo = %s AND orden >= %s
+        """, (id_grupo, id_materia, periodo, len(nombres)))
+
+        columna = CalificacionesService.COLUMNA_PERIODO[periodo]   # nombre de columna de una lista fija
+        for item in calificaciones:
+            id_alumno = item.get("idAlumno")
+            if not id_alumno or str(item.get("tipoAcreditacion") or "").upper() == "EQUIVALENCIA":
+                continue
+            cursor.execute(f"""
+                SELECT {columna} AS valor FROM tb_calificaciones
+                WHERE idAlumno = %s AND idMateria = %s AND tipoAcreditacion != 'EQUIVALENCIA'
+            """, (id_alumno, id_materia))
+            fila = cursor.fetchone()
+            previo = float(fila['valor']) if fila and fila.get('valor') is not None else None
+
+            # Prórroga de un parcial ya enviado: lo enviado no se toca (ni el parcial ni sus puntajes)
+            if solo_faltantes == periodo and previo is not None:
+                item[columna] = previo
+                continue
+
+            crudos = list(puntajes_in.get(str(id_alumno)) or [])
+            crudos = (crudos + [None] * len(nombres))[:len(nombres)]
+            puntajes = []
+            for valor in crudos:
+                if valor is None or str(valor).strip() == '':
+                    puntajes.append(None)
+                    continue
+                try:
+                    v = Decimal(str(valor)).quantize(Decimal('0.01'))
+                except (InvalidOperation, ValueError):
+                    return "Hay un puntaje que no es un número válido."
+                if v < 0 or v > 100:
+                    return f"Los puntajes deben estar entre 0 y 100 (se capturó {float(v):g})."
+                puntajes.append(v)
+
+            for id_criterio, valor in zip(ids_criterio, puntajes):
+                cursor.execute("""
+                    INSERT INTO tb_eval_puntajes (id_criterio, idAlumno, puntaje) VALUES (%s, %s, %s)
+                    ON DUPLICATE KEY UPDATE puntaje = VALUES(puntaje)
+                """, (id_criterio, id_alumno, valor))
+
+            calculada = CalificacionesService.calificacion_por_criterios(puntajes, pesos)
+            # Sin todos los puntajes no se calcula: se conserva lo que ya tenía el parcial
+            item[columna] = calculada if calculada is not None else previo
+        return None
+
     @staticmethod
     def envios_disponible(cursor):
         """True si ya existe tb_docente_envios_captura (scripts/2026-11-26_envios_captura_por_periodo.sql)."""
@@ -1362,6 +1542,13 @@ class CalificacionesService:
                 if not mensaje_restriccion:
                     mensaje_restriccion = "Captura bloqueada por la administración."
 
+            # BTI: el parcial abierto (1 a 3) se captura por conceptos con porcentaje
+            criterios_resp = None
+            if is_bti and id_materia and CalificacionesService.criterios_disponible(cursor):
+                abiertos_c = [p for p in CalificacionesService.PERIODOS_CRITERIOS if cct_config.get(f'captura_{p}')]
+                if abiertos_c:
+                    criterios_resp = CalificacionesService.get_criterios_periodo(cursor, id_grupo, id_materia, abiertos_c[0])
+
             return {
                 "grupo": grupo,
                 "materias": materias_horario,
@@ -1375,7 +1562,9 @@ class CalificacionesService:
                 "finalizado": bool(permiso.get('finalizado')) if permiso else False,
                 "periodos_enviados": periodos_enviados_resp,
                 # Periodo enviado reabierto por prórroga: solo se capturan los alumnos sin calificación en él
-                "periodo_solo_faltantes": periodo_solo_faltantes_resp
+                "periodo_solo_faltantes": periodo_solo_faltantes_resp,
+                # BTI: conceptos y puntajes del parcial abierto (None si no aplica)
+                "criterios": criterios_resp
             }
         except Exception as e:
             return {"error": str(e)}
@@ -1467,7 +1656,8 @@ class CalificacionesService:
                   create_by, ord_val, ext_val, asist_val, tot_asist_val))
 
     @staticmethod
-    def guardar_calificaciones_grupo_materia(id_grupo, id_materia, calificaciones, create_by="SISTEMA", id_docente=None, rol=None, finalizar=False):
+    def guardar_calificaciones_grupo_materia(id_grupo, id_materia, calificaciones, create_by="SISTEMA", id_docente=None, rol=None, finalizar=False,
+                                             criterios=None):
         conexion = get_connection()
         cursor = conexion.cursor()
         try:
@@ -1601,6 +1791,16 @@ class CalificacionesService:
                                     return {"error": f"La calificacion '{fld}' ({f_val}) debe ser un numero entero del 0 al 10."}
                             except ValueError:
                                 return {"error": f"La calificacion '{fld}' no es un numero valido."}
+
+            # BTI con conceptos: el parcial abierto se calcula aquí a partir de los puntajes (no se toma del cliente)
+            if criterios and id_cct == 2:
+                abiertos_c = {p for p, ok in zip(CalificacionesService.PERIODOS_CRITERIOS, (allow_p1, allow_p2, allow_p3)) if ok}
+                error_c = CalificacionesService._guardar_criterios(
+                    cursor, id_grupo, id_materia, id_docente, criterios, calificaciones, abiertos_c,
+                    solo_faltantes=solo_faltantes_bti)
+                if error_c:
+                    conexion.rollback()
+                    return {"error": error_c}
 
             id_nivel_materia = None
             if id_cct == 3:

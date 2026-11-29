@@ -171,9 +171,12 @@ def save_calificaciones_grupo_materia(idGrupo, idMateria):
         id_docente = data.get("id_docente")
         rol = data.get("rol")
         finalizar = data.get("finalizar", False)
+        # BTI: conceptos con porcentaje del parcial abierto {periodo, conceptos, puntajes}
+        criterios = data.get("criterios") if isinstance(data, dict) else None
 
         resultado = CalificacionesService.guardar_calificaciones_grupo_materia(
-            idGrupo, idMateria, calificaciones, user, id_docente=id_docente, rol=rol, finalizar=finalizar
+            idGrupo, idMateria, calificaciones, user, id_docente=id_docente, rol=rol, finalizar=finalizar,
+            criterios=criterios if isinstance(criterios, dict) else None
         )
         if not resultado or "error" in resultado:
             return jsonify(resultado or {"error": "Error desconocido al procesar las calificaciones"}), 500
