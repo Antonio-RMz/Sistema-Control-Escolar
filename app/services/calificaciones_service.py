@@ -755,7 +755,7 @@ class CalificacionesService:
         return cursor.fetchall()
 
     @staticmethod
-    def get_criterios_periodo(cursor, id_grupo, id_materia, periodo):
+    def get_criterios_periodo(cursor, id_grupo, id_materia, periodo, nombre=None):
         """Conceptos del parcial y puntajes por alumno. Si el parcial aún no tiene conceptos, se proponen
         los del parcial anterior más cercano (propuestos=True, sin puntajes)."""
         filas = CalificacionesService._filas_criterios(cursor, id_grupo, id_materia, periodo)
@@ -782,7 +782,7 @@ class CalificacionesService:
 
         return {
             'periodo': periodo,
-            'nombre': CalificacionesService.NOMBRES_PERIODO_BTI[periodo],
+            'nombre': nombre or CalificacionesService.NOMBRES_PERIODO_BTI[periodo],
             'conceptos': [{'concepto': f['concepto'], 'porcentaje': float(f['porcentaje'])} for f in filas],
             'propuestos': propuestos,
             # Con alguna calificación ya capturada, los conceptos y porcentajes ya no se pueden cambiar
@@ -792,17 +792,19 @@ class CalificacionesService:
 
     @staticmethod
     def _guardar_criterios(cursor, id_grupo, id_materia, id_docente, criterios, calificaciones, periodos_abiertos,
-                           solo_faltantes=None, solo_conceptos=False, envio_docente=False):
+                           solo_faltantes=None, solo_conceptos=False, envio_docente=False, es_bgne=False):
         """Guarda conceptos y puntajes del parcial y pone en cada alumno de `calificaciones` el parcial calculado
         (o el que ya tenía, si le falta algún puntaje). Devuelve un mensaje de error o None."""
         if not CalificacionesService.criterios_disponible(cursor):
             return ("Falta preparar la base de datos para los conceptos de evaluación "
                     "(scripts/2026-11-29_criterios_evaluacion_bti.sql). Avisa a la administración.")
         periodo = criterios.get('periodo')
-        if periodo not in CalificacionesService.PERIODOS_CRITERIOS:
+        # BGNE: un solo periodo (la calificación final, guardada en parcial1)
+        if periodo not in (('p1',) if es_bgne else CalificacionesService.PERIODOS_CRITERIOS):
             return "El periodo de evaluación no es válido."
+        nombre_periodo = 'la calificación final' if es_bgne else f"el {CalificacionesService.NOMBRES_PERIODO_BTI[periodo]}"
         if periodo not in periodos_abiertos:
-            return f"El {CalificacionesService.NOMBRES_PERIODO_BTI[periodo]} no está abierto para captura."
+            return f"La captura de {nombre_periodo} no está abierta."
 
         conceptos = criterios.get('conceptos') or []
         if not 1 <= len(conceptos) <= CalificacionesService.MAX_CONCEPTOS:
@@ -848,7 +850,7 @@ class CalificacionesService:
                            and any(not _vacio(v) for v in fila))
             if a_medias:
                 return (f"{a_medias} {'alumno tiene' if a_medias == 1 else 'alumnos tienen'} algunos conceptos capturados y otros "
-                        f"vacíos. Complétalos para enviar el {CalificacionesService.NOMBRES_PERIODO_BTI[periodo]}.")
+                        f"vacíos. Complétalos para enviar {nombre_periodo}.")
 
         # Los conceptos solo se cambian mientras no haya calificaciones capturadas en este parcial
         cursor.execute("""
@@ -897,11 +899,13 @@ class CalificacionesService:
             if not id_alumno or str(item.get("tipoAcreditacion") or "").upper() == "EQUIVALENCIA":
                 continue
             cursor.execute(f"""
-                SELECT {columna} AS valor FROM tb_calificaciones
+                SELECT {columna} AS valor, calificacion, extraordinario FROM tb_calificaciones
                 WHERE idAlumno = %s AND idMateria = %s AND tipoAcreditacion != 'EQUIVALENCIA'
             """, (id_alumno, id_materia))
             fila = cursor.fetchone()
             previo = float(fila['valor']) if fila and fila.get('valor') is not None else None
+            if es_bgne and previo is None and fila and fila.get('extraordinario') is None and fila.get('calificacion') is not None:
+                previo = float(fila['calificacion'])
 
             # Prórroga de un parcial ya enviado: lo enviado no se toca (ni el parcial ni sus puntajes)
             if solo_faltantes == periodo and previo is not None:
@@ -1586,12 +1590,19 @@ class CalificacionesService:
                 if not mensaje_restriccion:
                     mensaje_restriccion = "Captura bloqueada por la administración."
 
-            # BTI: el parcial abierto (1 a 3) se captura por conceptos con porcentaje
+            # BTI: el parcial abierto (1 a 3) se captura por conceptos con porcentaje.
+            # BGNE: la calificación final (ventana p1) también; el extraordinario se captura directo.
             criterios_resp = None
-            if is_bti and id_materia and CalificacionesService.criterios_disponible(cursor):
-                abiertos_c = [p for p in CalificacionesService.PERIODOS_CRITERIOS if cct_config.get(f'captura_{p}')]
-                if abiertos_c:
-                    criterios_resp = CalificacionesService.get_criterios_periodo(cursor, id_grupo, id_materia, abiertos_c[0])
+            es_bgne_c = int(id_cct_grupo) == 3
+            if (is_bti or es_bgne_c) and id_materia and CalificacionesService.criterios_disponible(cursor):
+                if es_bgne_c:
+                    if cct_config.get('captura_p1'):
+                        criterios_resp = CalificacionesService.get_criterios_periodo(
+                            cursor, id_grupo, id_materia, 'p1', nombre='Calificación final')
+                else:
+                    abiertos_c = [p for p in CalificacionesService.PERIODOS_CRITERIOS if cct_config.get(f'captura_{p}')]
+                    if abiertos_c:
+                        criterios_resp = CalificacionesService.get_criterios_periodo(cursor, id_grupo, id_materia, abiertos_c[0])
 
             return {
                 "grupo": grupo,
@@ -1836,14 +1847,19 @@ class CalificacionesService:
                             except ValueError:
                                 return {"error": f"La calificacion '{fld}' no es un numero valido."}
 
-            # BTI con conceptos: el parcial abierto se calcula aquí a partir de los puntajes (no se toma del cliente)
-            if criterios and id_cct == 2:
-                abiertos_c = {p for p, ok in zip(CalificacionesService.PERIODOS_CRITERIOS, (allow_p1, allow_p2, allow_p3)) if ok}
+            # Con conceptos: el parcial abierto (BTI) o la calificación final (BGNE) se calcula aquí a partir de
+            # los puntajes (no se toma del cliente)
+            if criterios and id_cct in (2, 3):
+                if id_cct == 3:
+                    abiertos_c = {'p1'} if allow_p1 else set()
+                else:
+                    abiertos_c = {p for p, ok in zip(CalificacionesService.PERIODOS_CRITERIOS, (allow_p1, allow_p2, allow_p3)) if ok}
                 error_c = CalificacionesService._guardar_criterios(
                     cursor, id_grupo, id_materia, id_docente, criterios, calificaciones, abiertos_c,
                     solo_faltantes=solo_faltantes_bti,
                     solo_conceptos=bool(is_docente and not finalizar),
-                    envio_docente=bool(is_docente and finalizar))
+                    envio_docente=bool(is_docente and finalizar),
+                    es_bgne=(id_cct == 3))
                 if error_c:
                     conexion.rollback()
                     return {"error": error_c}
