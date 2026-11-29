@@ -832,6 +832,13 @@ class CalificacionesService:
         if solo_conceptos and any(v is not None and str(v).strip() != '' for fila in puntajes_in.values() for v in (fila or [])):
             return ("Las calificaciones se registran al enviar el parcial completo. Antes de capturar, "
                     "solo puedes guardar los conceptos y porcentajes.")
+        # Al enviar: los conceptos ya deben estar guardados tal cual (se guardan antes de capturar)
+        if envio_docente:
+            guardados = [(f['concepto'], Decimal(str(f['porcentaje'])).quantize(Decimal('0.01')))
+                         for f in CalificacionesService._filas_criterios(cursor, id_grupo, id_materia, periodo)]
+            if guardados != list(zip(nombres, pesos)):
+                return ("Primero guarda los conceptos y porcentajes del parcial; después captura las calificaciones "
+                        "y envía el parcial.")
         # Al enviar: un alumno sin ninguna calificación (faltó) se permite; uno con el parcial a medias no
         if envio_docente:
             def _vacio(v):
