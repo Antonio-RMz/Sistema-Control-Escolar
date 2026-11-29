@@ -4,12 +4,12 @@
 --
 -- En BTI el docente ya no captura directamente la calificación de los parciales 1, 2 y 3:
 -- define los conceptos del parcial con su porcentaje (ej. Examen 70%, Tareas 20%, Actividades 10%;
--- deben sumar 100%) y captura el puntaje de cada alumno en cada concepto (0 a 100).
--- El sistema pondera los puntajes, pasa el resultado a escala de 10 y lo guarda como el parcial
--- (8.5 se queda en 8; más de .5 sube: 8.6 → 9).
+-- deben sumar 100%) y captura lo que obtuvo cada alumno de cada porcentaje (Examen 60%: de 0 a 60).
+-- El sistema suma lo obtenido (sobre 100), lo pasa a escala de 10 y lo guarda como el parcial
+-- (85 → 8: .5 se queda abajo; 86 → 9).
 --
 --   tb_eval_criterios   Conceptos de un parcial de una materia en un grupo (orden, concepto, porcentaje)
---   tb_eval_puntajes    Puntaje (0 a 100) de cada alumno en cada concepto
+--   tb_eval_puntajes    Lo que obtuvo cada alumno en cada concepto (de 0 a su porcentaje)
 --
 -- SEGURO DE EJECUTAR EN PRODUCCIÓN:
 --   * Solo crea dos tablas nuevas; no toca datos existentes ni tb_calificaciones.
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS tb_eval_criterios (
 CREATE TABLE IF NOT EXISTS tb_eval_puntajes (
     id_criterio INT          NOT NULL,
     idAlumno    INT          NOT NULL,
-    puntaje     DECIMAL(5,2) NULL COMMENT '0 a 100; NULL = sin capturar',
+    puntaje     DECIMAL(5,2) NULL COMMENT 'De 0 al porcentaje del concepto; NULL = sin capturar',
     updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id_criterio, idAlumno),
     CONSTRAINT fk_eval_puntaje_criterio FOREIGN KEY (id_criterio) REFERENCES tb_eval_criterios (id) ON DELETE CASCADE

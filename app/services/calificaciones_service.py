@@ -714,8 +714,8 @@ class CalificacionesService:
 
     # ---------------------------------------------------------------------------------------------
     # Conceptos de evaluación con porcentaje (BTI, parciales 1 a 3)
-    # El docente define los conceptos del parcial (deben sumar 100%) y captura el puntaje 0-100 de
-    # cada alumno; el parcial se calcula aquí (scripts/2026-11-29_criterios_evaluacion_bti.sql).
+    # El docente define los conceptos del parcial (deben sumar 100%) y captura lo que obtuvo cada alumno
+    # de cada porcentaje (Examen 60%: de 0 a 60); el parcial es la suma pasada a escala de 10, calculada aquí (scripts/2026-11-29_criterios_evaluacion_bti.sql).
     # ---------------------------------------------------------------------------------------------
     PERIODOS_CRITERIOS = ('p1', 'p2', 'p3')
     COLUMNA_PERIODO = {'p1': 'parcial1', 'p2': 'parcial2', 'p3': 'parcial3'}
@@ -737,11 +737,12 @@ class CalificacionesService:
 
     @staticmethod
     def calificacion_por_criterios(puntajes, porcentajes):
-        """Pondera puntajes 0-100 y devuelve el parcial entero en escala de 10, o None si falta algún puntaje.
-        Redondeo: .5 se queda abajo y más de .5 sube (8.5 → 8, 8.6 → 9)."""
+        """Cada puntaje es lo que el alumno obtuvo del porcentaje de su concepto (Examen vale 60%: de 0 a 60).
+        Se suman (total sobre 100) y se pasa a escala de 10; devuelve el parcial entero o None si falta algún puntaje.
+        Redondeo: .5 se queda abajo y más de .5 sube (85 → 8, 86 → 9)."""
         if not porcentajes or len(puntajes) != len(porcentajes) or any(p is None for p in puntajes):
             return None
-        escala10 = sum(Decimal(str(p)) * Decimal(str(w)) for p, w in zip(puntajes, porcentajes)) / Decimal(1000)
+        escala10 = sum(Decimal(str(p)) for p in puntajes) / Decimal(10)
         entero = int(escala10)   # escala10 >= 0, así que int() es el piso
         return entero + 1 if escala10 - entero > Decimal('0.5') else entero
 
@@ -868,7 +869,7 @@ class CalificacionesService:
             crudos = list(puntajes_in.get(str(id_alumno)) or [])
             crudos = (crudos + [None] * len(nombres))[:len(nombres)]
             puntajes = []
-            for valor in crudos:
+            for valor, nombre, peso in zip(crudos, nombres, pesos):
                 if valor is None or str(valor).strip() == '':
                     puntajes.append(None)
                     continue
@@ -876,8 +877,9 @@ class CalificacionesService:
                     v = Decimal(str(valor)).quantize(Decimal('0.01'))
                 except (InvalidOperation, ValueError):
                     return "Hay un puntaje que no es un número válido."
-                if v < 0 or v > 100:
-                    return f"Los puntajes deben estar entre 0 y 100 (se capturó {float(v):g})."
+                # Lo obtenido en un concepto va de 0 a su porcentaje (Examen 60%: de 0 a 60)
+                if v < 0 or v > peso:
+                    return f"En «{nombre}» se captura de 0 a {float(peso):g} (se capturó {float(v):g})."
                 puntajes.append(v)
 
             for id_criterio, valor in zip(ids_criterio, puntajes):
