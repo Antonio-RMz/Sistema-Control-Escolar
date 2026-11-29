@@ -792,7 +792,7 @@ class CalificacionesService:
 
     @staticmethod
     def _guardar_criterios(cursor, id_grupo, id_materia, id_docente, criterios, calificaciones, periodos_abiertos,
-                           solo_faltantes=None):
+                           solo_faltantes=None, solo_conceptos=False, envio_docente=False):
         """Guarda conceptos y puntajes del parcial y pone en cada alumno de `calificaciones` el parcial calculado
         (o el que ya tenía, si le falta algún puntaje). Devuelve un mensaje de error o None."""
         if not CalificacionesService.criterios_disponible(cursor):
@@ -828,6 +828,20 @@ class CalificacionesService:
         puntajes_in = criterios.get('puntajes') or {}
         if not isinstance(puntajes_in, dict):
             return "Los puntajes de los alumnos no tienen el formato esperado."
+        # El docente no guarda avances: sin enviar el parcial solo puede guardar los conceptos
+        if solo_conceptos and any(v is not None and str(v).strip() != '' for fila in puntajes_in.values() for v in (fila or [])):
+            return ("Las calificaciones se registran al enviar el parcial completo. Antes de capturar, "
+                    "solo puedes guardar los conceptos y porcentajes.")
+        # Al enviar: un alumno sin ninguna calificación (faltó) se permite; uno con el parcial a medias no
+        if envio_docente:
+            def _vacio(v):
+                return v is None or str(v).strip() == ''
+            a_medias = sum(1 for fila in puntajes_in.values()
+                           if fila and any(_vacio(v) for v in (list(fila) + [None] * len(nombres))[:len(nombres)])
+                           and any(not _vacio(v) for v in fila))
+            if a_medias:
+                return (f"{a_medias} {'alumno tiene' if a_medias == 1 else 'alumnos tienen'} algunos conceptos capturados y otros "
+                        f"vacíos. Complétalos para enviar el {CalificacionesService.NOMBRES_PERIODO_BTI[periodo]}.")
 
         # Los conceptos solo se cambian mientras no haya calificaciones capturadas en este parcial
         cursor.execute("""
@@ -1820,7 +1834,9 @@ class CalificacionesService:
                 abiertos_c = {p for p, ok in zip(CalificacionesService.PERIODOS_CRITERIOS, (allow_p1, allow_p2, allow_p3)) if ok}
                 error_c = CalificacionesService._guardar_criterios(
                     cursor, id_grupo, id_materia, id_docente, criterios, calificaciones, abiertos_c,
-                    solo_faltantes=solo_faltantes_bti)
+                    solo_faltantes=solo_faltantes_bti,
+                    solo_conceptos=bool(is_docente and not finalizar),
+                    envio_docente=bool(is_docente and finalizar))
                 if error_c:
                     conexion.rollback()
                     return {"error": error_c}
