@@ -119,6 +119,24 @@ def validacionHorario():
         return jsonify({"error": str(e)}), 500
 
 
+@horarios_bp.route("/horarios/asignaciones", methods=["GET"])
+def get_asignaciones_horarios():
+    """
+    Qué docente imparte qué materia en cada grupo y día (todos los grupos). Lo usa el módulo de
+    impresión de listas de asistencia, que antes lo consultaba directo en la base de datos.
+    ---
+    responses:
+      200:
+        description: Lista de {id_grupo, id_docente, id_materia, nombreMateria, diaSemana}
+      500:
+        description: Error interno del servidor
+    """
+    try:
+        return jsonify(HorariosService.get_asignaciones())
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @horarios_bp.route("/getHorariosGrupo/<int:id_grupo>", methods=["GET"])
 def getHorariosGrupo(id_grupo):
     """

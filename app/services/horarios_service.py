@@ -53,6 +53,22 @@ class HorariosService:
             conexion.close()
 
     @staticmethod
+    def get_asignaciones():
+        """Docente, materia y día de cada clase de todos los grupos (misma consulta que hacía Laravel)."""
+        conexion = get_connection()
+        cursor = conexion.cursor(pymysql.cursors.DictCursor)
+        try:
+            cursor.execute("""
+                SELECT h.id_grupo, h.id_docente, h.id_materia, m.nombreMateria, h.diaSemana
+                FROM tb_horarios h
+                JOIN tb_materias m ON h.id_materia = m.id
+            """)
+            return cursor.fetchall()
+        finally:
+            cursor.close()
+            conexion.close()
+
+    @staticmethod
     def getHorariosGrupo(id_grupo, agrupado=False, es_prehorario=0):
         conexion = get_connection()
         cursor = conexion.cursor(pymysql.cursors.DictCursor)
