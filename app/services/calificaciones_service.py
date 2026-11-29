@@ -719,7 +719,7 @@ class CalificacionesService:
     # ---------------------------------------------------------------------------------------------
     PERIODOS_CRITERIOS = ('p1', 'p2', 'p3')
     COLUMNA_PERIODO = {'p1': 'parcial1', 'p2': 'parcial2', 'p3': 'parcial3'}
-    MAX_CONCEPTOS = 10
+    MAX_CONCEPTOS = 4   # el docente define de 1 a 4 conceptos por parcial
     _criterios_disponible = None
 
     @staticmethod
