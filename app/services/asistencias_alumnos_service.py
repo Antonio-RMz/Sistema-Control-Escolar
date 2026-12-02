@@ -241,8 +241,9 @@ class AsistenciasAlumnosService:
                     """, (grupo.get("id_centroTrabajo") or 3,))
                     materias = cursor.fetchall()
 
-            # Asignar materia por defecto si no se pasa
-            if not id_materia and materias:
+            # Sin materia: el docente ve su primera materia; la administración ve el pase general.
+            # (Si el admin cayera en la primera materia, leería el pase del docente y no el general que guardó.)
+            if not id_materia and id_docente and materias:
                 id_materia = materias[0]["idMateria"]
 
             # 7. Obtener pases de lista registrados para este grupo y materia
@@ -644,10 +645,11 @@ class AsistenciasAlumnosService:
             asistencias_list = [a for a in asistencias_list if str(a.get("fecha"))[:10] not in sin_clase]
 
             fechas_en_lista = sorted(list(set(str(a.get("fecha")) for a in asistencias_list if a.get("fecha"))))
+            # Si no se guarda nada se responde con error: el front muestra "Guardado" con cualquier 200.
             if not fechas_en_lista:
                 if omitidas:
-                    return {"mensaje": "No se guardó nada: las fechas enviadas están marcadas como día inhábil o suspensión."}
-                return {"mensaje": "No se recibieron registros para guardar."}
+                    return {"error": "No se guardó nada: las fechas enviadas están marcadas como día inhábil o suspensión."}, 400
+                return {"error": "No se recibieron registros para guardar."}, 400
 
             # Pase general y pase del docente son registros separados: cada uno revisa y borra solo los suyos.
             # El docente solo cuenta como "ya enviado" su propio pase (con origen 0), no el pase general.
@@ -743,6 +745,7 @@ class AsistenciasAlumnosService:
                     id_docente = VALUES(id_docente)
             """
 
+            escritos = 0  # marcas guardadas o borradas; si queda en 0 no se guardó nada
             if es_general:
                 # Obtener materias y docentes del grupo desde el horario armado oficial
                 cursor.execute("SELECT 1 FROM tb_horarios WHERE id_grupo = %s AND es_prehorario = 0 LIMIT 1", (id_grupo,))
@@ -766,6 +769,9 @@ class AsistenciasAlumnosService:
                         WHERE idCentroTrabajo = %s OR idCentroTrabajo IS NULL
                     """, (cct,))
                     horarios = cursor.fetchall()
+                if not horarios:
+                    conexion.rollback()
+                    return {"error": "No se guardó el pase de lista: el grupo no tiene materias en su horario."}, 400
 
                 for a in asistencias_list:
                     id_alumno = a.get("id_alumno")
@@ -776,12 +782,14 @@ class AsistenciasAlumnosService:
 
                     if estatus is None or estatus == "":
                         cursor.execute(f"DELETE FROM tb_asistencias_alumnos WHERE id_grupo = %s AND id_alumno = %s AND fecha = %s{propio}", (id_grupo, id_alumno, fecha))
+                        escritos += 1
                     elif estatus in ('A', 'F', 'R', 'J'):
                         for h in horarios:
                             m_id = h.get("id_materia") if isinstance(h, dict) else h[0]
                             d_id = (h.get("id_docente") if isinstance(h, dict) else h[1]) or 1
                             n_id = id_nivel or (h.get("id_nivel_academico") if isinstance(h, dict) else h[2])
                             cursor.execute(query, (id_alumno, m_id, d_id, id_grupo, fecha, n_id, estatus, obs))
+                        escritos += 1
             else:
                 # Fallback de docente desde horarios si no viene provisto
                 if not id_docente and id_materia:
@@ -808,8 +816,14 @@ class AsistenciasAlumnosService:
 
                     if estatus is None or estatus == "":
                         cursor.execute(f"DELETE FROM tb_asistencias_alumnos WHERE id_grupo = %s AND id_materia = %s AND id_alumno = %s AND fecha = %s{propio}", (id_grupo, id_materia, id_alumno, fecha))
+                        escritos += 1
                     elif estatus in ('A', 'F', 'R', 'J'):
                         cursor.execute(query, (id_alumno, id_materia, id_docente, id_grupo, fecha, id_nivel, estatus, obs))
+                        escritos += 1
+
+            if escritos == 0:
+                conexion.rollback()
+                return {"error": "No se guardó el pase de lista: ninguna marca trae un estatus válido (A, F, R o J)."}, 400
 
             # Si el docente completó y guardó su pase de lista, consumir la reapertura para que vuelva a quedar cerrado
             if id_docente:
