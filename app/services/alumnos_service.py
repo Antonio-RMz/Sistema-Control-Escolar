@@ -315,75 +315,61 @@ class AlumnosService:
                 if not gen_row:
                     return {"error": f"La generación con ID {id_generacion} no existe."}, 400
 
-            # --- VALIDACIÓN 8: Multi-trayectoria / Alumno existente ---
-            id_alumno = None
-            es_nuevo_alumno = True
-
+            # --- VALIDACIÓN 8: CURP repetida (solo advertencia) ---
+            # Siempre se crea un registro nuevo; si la CURP ya existe solo se avisa.
+            advertencia = None
             if curp:
                 cursor.execute(
-                    "SELECT idAlumno, nombre, apPaterno, apMaterno FROM tb_alumnos WHERE curp = %s",
+                    "SELECT idAlumno, nombre, apPaterno, apMaterno FROM tb_alumnos WHERE curp = %s ORDER BY idAlumno",
                     (curp,)
                 )
-                alumno_existente = cursor.fetchone()
-                if alumno_existente:
-                    id_alumno = alumno_existente["idAlumno"]
-                    es_nuevo_alumno = False
+                existentes = cursor.fetchall()
+                if existentes:
+                    nombres = ", ".join(
+                        " ".join(p for p in (r.get("nombre"), r.get("apPaterno"), r.get("apMaterno")) if p)
+                        + f" (ID {r['idAlumno']})"
+                        for r in existentes
+                    )
+                    advertencia = f"La CURP {curp} ya estaba registrada para: {nombres}."
 
-            if not id_alumno:
-                now_mexico_str = get_mexico_now().strftime("%Y-%m-%d %H:%M:%S")
-                # Insertar en tb_alumnos
-                query_alumno = """
-                    INSERT INTO tb_alumnos (
-                        nombre, apPaterno, apMaterno, fechaNacimiento, celularAlumno,
-                        correoAlumno, escuelaProcedencia, observaciones, idGeneracion,
-                        idGrupo, equivalencia, numeroControl, statusAlumno, curp, createBy, createAt, id_nivel_ingreso,
-                        certificado_incompleto, fecha_entrega_certificado, trae_boleta, estado_pago_equivalencia
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """
-                cursor.execute(
-                    query_alumno,
-                    (
-                        nombre,
-                        ap_paterno,
-                        ap_materno,
-                        fecha_nacimiento,
-                        celular_alumno,
-                        correo_alumno,
-                        escuela_procedencia,
-                        observaciones,
-                        id_generacion,
-                        id_grupo,
-                        equivalencia,
-                        numero_control,
-                        status_alumno,
-                        curp,
-                        create_by,
-                        now_mexico_str,
-                        id_nivel_academico,
-                        certificado_incompleto,
-                        fecha_entrega_certificado,
-                        trae_boleta,
-                        estado_pago_equivalencia,
-                    ),
+            now_mexico_str = get_mexico_now().strftime("%Y-%m-%d %H:%M:%S")
+            # Insertar en tb_alumnos
+            query_alumno = """
+                INSERT INTO tb_alumnos (
+                    nombre, apPaterno, apMaterno, fechaNacimiento, celularAlumno,
+                    correoAlumno, escuelaProcedencia, observaciones, idGeneracion,
+                    idGrupo, equivalencia, numeroControl, statusAlumno, curp, createBy, createAt, id_nivel_ingreso,
+                    certificado_incompleto, fecha_entrega_certificado, trae_boleta, estado_pago_equivalencia
                 )
-                id_alumno = cursor.lastrowid
-            else:
-                # Alumno existente: actualizar campos complementarios si se proporcionaron
-                update_fields = []
-                update_values = []
-                if celular_alumno:
-                    update_fields.append("celularAlumno = %s")
-                    update_values.append(celular_alumno)
-                if correo_alumno:
-                    update_fields.append("correoAlumno = %s")
-                    update_values.append(correo_alumno)
-                if update_fields:
-                    update_values.append(id_alumno)
-                    cursor.execute(
-                        f"UPDATE tb_alumnos SET {', '.join(update_fields)} WHERE idAlumno = %s",
-                        update_values
-                    )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """
+            cursor.execute(
+                query_alumno,
+                (
+                    nombre,
+                    ap_paterno,
+                    ap_materno,
+                    fecha_nacimiento,
+                    celular_alumno,
+                    correo_alumno,
+                    escuela_procedencia,
+                    observaciones,
+                    id_generacion,
+                    id_grupo,
+                    equivalencia,
+                    numero_control,
+                    status_alumno,
+                    curp,
+                    create_by,
+                    now_mexico_str,
+                    id_nivel_academico,
+                    certificado_incompleto,
+                    fecha_entrega_certificado,
+                    trae_boleta,
+                    estado_pago_equivalencia,
+                ),
+            )
+            id_alumno = cursor.lastrowid
 
             # --- INSERTAR TRAYECTORIA EN tb_alumnoprograma ---
             id_alumno_programa = None
@@ -443,13 +429,14 @@ class AlumnosService:
             conexion.commit()
             return {
                 "success": True,
-                "mensaje": "Alumno y trayectoria académica registrados correctamente" if es_nuevo_alumno else "Trayectoria académica agregada al alumno existente",
+                "mensaje": "Alumno registrado correctamente." + (f" Aviso: {advertencia}" if advertencia else ""),
+                "advertencia": advertencia,
                 "idAlumno": id_alumno,
                 "idPrograma": id_programa,
                 "idAlumnoPrograma": id_alumno_programa,
                 "idGrupo": id_grupo,
                 "idAlumnoGrupo": id_alumno_grupo,
-                "esNuevoAlumno": es_nuevo_alumno,
+                "esNuevoAlumno": True,
             }, 201
         except Exception as e:
             conexion.rollback()
