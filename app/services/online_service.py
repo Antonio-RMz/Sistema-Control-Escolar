@@ -148,13 +148,22 @@ def validar_bloques(bloques):
 
 
 def mapa_semanas(bloques):
-    """Lista de 78 posiciones: semana global → trimestre, bloque y semana dentro del bloque."""
+    """
+    Lista de 78 posiciones: semana global → trimestre, bloque y semana dentro del bloque.
+    Cada semana es una unidad de los cursos del bloque: `semana_bloque` = unidad, `unidades` = total del bloque.
+    """
     mapa = []
     for b in sorted(bloques, key=lambda x: (int(x["trimestre"]), int(x["bloque"]))):
+        cursos = [c["nombre"] for c in sorted(b.get("cursos") or [], key=lambda c: int(c["orden"]))]
         for s in range(1, int(b["semanas"]) + 1):
             mapa.append({"semana": len(mapa) + 1, "trimestre": int(b["trimestre"]), "bloque": int(b["bloque"]),
-                         "semana_bloque": s, "id_plan_bloque": b["id"]})
+                         "semana_bloque": s, "unidades": int(b["semanas"]), "cursos": cursos, "id_plan_bloque": b["id"]})
     return mapa
+
+
+def posicion(pos):
+    """Datos de una posición del mapa para la interfaz (unidad N de M de los cursos del bloque)."""
+    return pos and {k: pos[k] for k in ("trimestre", "bloque", "semana_bloque", "unidades", "cursos")}
 
 
 # ---------------------------------------------------------------------------- calendario del grupo
@@ -299,7 +308,8 @@ def calcular_estado(al, grupo, plan, pagadas, problema=None, f=None):
         "configurado": problema is None and bool(grupo and plan and plan.get("mapa")),
     }
     if not est["configurado"]:
-        est.update({"semana_calendario": None, "ubicacion": None, "semanas_vencidas": 0, "atraso": 0,
+        est.update({"semana_calendario": None, "ubicacion": None, "ubicacion_pagada": None, "fin_trimestre": None,
+                    "semanas_vencidas": 0, "atraso": 0,
                     "semaforo": semaforo(0), "siguiente_semana": None, "fecha_proximo_pago": None,
                     "aviso": problema or "Calendario no disponible"})
         return est
@@ -312,9 +322,12 @@ def calcular_estado(al, grupo, plan, pagadas, problema=None, f=None):
     atraso = max(0, vencidas - pagadas)
     siguiente = ini + pagadas if ini + pagadas <= TOTAL_SEMANAS else None
     ubic = plan["mapa"][g_hoy - 1] if 1 <= g_hoy <= TOTAL_SEMANAS else None
+    ult = est["ultima_semana_pagada"]
     est.update({
         "semana_calendario": g_hoy,
-        "ubicacion": ubic and {k: ubic[k] for k in ("trimestre", "bloque", "semana_bloque")},
+        "ubicacion": posicion(ubic),
+        "ubicacion_pagada": posicion(plan["mapa"][ult - 1]) if ult and 1 <= ult <= TOTAL_SEMANAS else None,
+        "fin_trimestre": _iso(clase_fin_trimestre(grupo, ubic["trimestre"])) if ubic else None,
         "semanas_vencidas": vencidas,
         "atraso": atraso,
         "semaforo": semaforo(atraso),
@@ -592,6 +605,7 @@ class OnlineService:
             inmediata = ini_g <= f
             detalle.append({
                 "semana": g, "trimestre": pos["trimestre"], "bloque": pos["bloque"], "semana_bloque": pos["semana_bloque"],
+                "unidades": pos["unidades"], "cursos": pos["cursos"],
                 "inicio": _iso(ini_g),
                 "se_habilita": _iso(f) if inmediata else _iso(ini_g),
                 "inmediata": inmediata,
