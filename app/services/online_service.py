@@ -245,7 +245,8 @@ def ventana_cambio(grupo, f=None):
         return ok(t_cur + 1, f"El {t_cur}° trimestre concluyó el {fin:%d/%m/%Y}; empezará el {t_cur + 1}° trimestre el {clase_inicio_trimestre(grupo, t_cur + 1):%d/%m/%Y}.")
     if t_cur >= 6:
         return {"permitido": False, "mensaje": f"El grupo {grupo['clave']} cursa su último trimestre (semana {sem_t} de 13); ya no hay un trimestre siguiente para iniciar en online."}
-    return {"permitido": False,
+    return {"permitido": False, "trimestre": t_cur + 1, "inicio": _iso(clase_inicio_trimestre(grupo, t_cur + 1)),
+            "abre": _iso(fin + datetime.timedelta(days=1)),
             "mensaje": f"El grupo {grupo['clave']} cursa el {t_cur}° trimestre (semana {sem_t} de 13), que concluye el {fin:%d/%m/%Y}. "
                        f"El cambio a online se permite a partir del {fin + datetime.timedelta(days=1):%d/%m/%Y} para iniciar el "
                        f"{t_cur + 1}° trimestre el {clase_inicio_trimestre(grupo, t_cur + 1):%d/%m/%Y}."}
@@ -900,6 +901,8 @@ class OnlineService:
                     fila["semana_actual"] = sem
                     fila["trimestre_actual"] = (sem - 1) // SEMANAS_TRIMESTRE + 1 if 1 <= sem <= TOTAL_SEMANAS else None
                     fila["inicio_trimestres"] = {t: _iso(clase_inicio_trimestre(g, t)) for t in range(1, 7)}
+                    if fila["trimestre_actual"]:
+                        fila["fin_trimestre"] = _iso(clase_fin_trimestre(g, fila["trimestre_actual"]))
                 fila["ventana"] = ventana_cambio(g, f)
                 salida.append(fila)
             salida.sort(key=lambda x: x.get("fecha_inicio") or "", reverse=True)
