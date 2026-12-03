@@ -23,7 +23,7 @@ import secrets
 
 from app.config.conexion import get_connection
 from app.services.alumnos_service import get_mexico_now
-from app.services.moodle_service import MoodleService
+from app.services.moodle_service import MoodleService, nombre_grupo_unidad
 
 CCT_BGNE = 3
 SEMANAS_TRIMESTRE = 13
@@ -424,7 +424,7 @@ def _sincronizar_moodle(con, cur, al, plan):
                 if not curso.get("moodle_course_id"):
                     error = f"El curso «{curso['nombre']}» no tiene ID de Moodle."
                     break
-                ok, e = MoodleService.habilitar_semana_en_curso(user_id, int(curso["moodle_course_id"]), semana_max)
+                ok, e = MoodleService.habilitar_unidad_en_curso(user_id, int(curso["moodle_course_id"]), semana_max)
                 if not ok:
                     error = f"{curso['nombre']}: {e}"
                     break
@@ -1002,14 +1002,26 @@ class OnlineService:
                 raise OnlineError("No hay cambios.")
             cur.execute(f"UPDATE tb_online_bloque_cursos SET {', '.join(campos)} WHERE id = %s", [*vals, id_curso])
             con.commit()
-            return {"success": True, "message": "Curso actualizado."}, 200
+            # Con el ID guardado, se crean en Moodle los grupos Unidad_1..N que falten. Si Moodle falla,
+            # el ID queda guardado igual y se informa el error (el pago también crea los que falten).
+            moodle_error = None
+            cur.execute("""
+                SELECT c.moodle_course_id, b.semanas FROM tb_online_bloque_cursos c
+                JOIN tb_online_plan_bloques b ON b.id = c.id_plan_bloque WHERE c.id = %s
+            """, (id_curso,))
+            c = cur.fetchone()
+            if c and c["moodle_course_id"]:
+                ok, res = MoodleService.asegurar_grupos_unidad(int(c["moodle_course_id"]), int(c["semanas"]))
+                if not ok:
+                    moodle_error = str(res)[:250]
+            return {"success": True, "message": "Curso actualizado.", "moodle_error": moodle_error}, 200
         finally:
             cur.close()
             con.close()
 
     @staticmethod
     def preparar_grupos_curso(id_curso):
-        """Crea en Moodle los grupos Semana_1..Semana_N del curso (N = semanas de su bloque)."""
+        """Crea en Moodle los grupos Unidad_1..Unidad_N del curso (N = unidades de su bloque)."""
         con = get_connection()
         cur = con.cursor()
         try:
@@ -1022,10 +1034,10 @@ class OnlineService:
                 raise OnlineError("Curso no encontrado.", 404)
             if not c["moodle_course_id"]:
                 raise OnlineError("Primero captura el ID del curso de Moodle.")
-            ok, grupos = MoodleService.asegurar_grupos_semana(int(c["moodle_course_id"]), int(c["semanas"]))
+            ok, grupos = MoodleService.asegurar_grupos_unidad(int(c["moodle_course_id"]), int(c["semanas"]))
             if not ok:
                 return {"success": False, "message": str(grupos)}, 502
-            nombres = [f"Semana_{s}" for s in range(1, int(c["semanas"]) + 1)]
+            nombres = [nombre_grupo_unidad(u) for u in range(1, int(c["semanas"]) + 1)]
             return {"success": True, "message": f"Grupos listos en el curso {c['moodle_course_id']}: {', '.join(nombres)}."}, 200
         finally:
             cur.close()

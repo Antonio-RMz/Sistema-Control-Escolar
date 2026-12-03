@@ -33,8 +33,8 @@ def _endpoint():
     return url if url.endswith(_RUTA_REST) else url + _RUTA_REST
 
 
-def nombre_grupo_semana(semana):
-    return f"Semana_{int(semana)}"
+def nombre_grupo_unidad(unidad):
+    return f"Unidad_{int(unidad)}"
 
 
 class MoodleService:
@@ -133,21 +133,21 @@ class MoodleService:
         return True, {g.get("name"): g.get("id") for g in (datos or []) if isinstance(g, dict)}
 
     @staticmethod
-    def asegurar_grupos_semana(course_id, hasta_semana, existentes=None):
-        """Crea los grupos Semana_1..Semana_N que falten. Regresa (ok, {nombre: id} | error)."""
+    def asegurar_grupos_unidad(course_id, hasta_unidad, existentes=None):
+        """Crea los grupos Unidad_1..Unidad_N que falten. Regresa (ok, {nombre: id} | error)."""
         if existentes is None:
             ok, existentes = MoodleService.grupos_del_curso(course_id)
             if not ok:
                 return False, existentes
         grupos = dict(existentes)
-        for s in range(1, int(hasta_semana) + 1):
-            nombre = nombre_grupo_semana(s)
+        for u in range(1, int(hasta_unidad) + 1):
+            nombre = nombre_grupo_unidad(u)
             if nombre in grupos:
                 continue
             ok, datos = MoodleService._call("core_group_create_groups", {
                 "groups[0][courseid]": course_id,
                 "groups[0][name]": nombre,
-                "groups[0][description]": f"Alumnos online con la semana {s} del bloque pagada.",
+                "groups[0][description]": f"Alumnos online con la unidad {u} pagada.",
             })
             if not ok or not (isinstance(datos, list) and datos and "id" in datos[0]):
                 return False, datos if not ok else f"No se pudo crear el grupo {nombre}."
@@ -155,20 +155,20 @@ class MoodleService:
         return True, grupos
 
     @staticmethod
-    def habilitar_semana_en_curso(moodle_user_id, course_id, semana_bloque):
+    def habilitar_unidad_en_curso(moodle_user_id, course_id, unidad):
         """
-        Matricula al alumno en el curso y lo agrega a los grupos Semana_1..Semana_N (acumulativo),
-        así ve cada sección semanal restringida por grupo hasta la semana N. Regresa (ok, error).
+        Matricula al alumno en el curso y lo agrega a los grupos Unidad_1..Unidad_N (acumulativo),
+        así ve cada sección de unidad restringida por grupo hasta la unidad N. Regresa (ok, error).
         """
         ok, err = MoodleService.matricular_en_curso(moodle_user_id, course_id)
         if not ok:
             return False, err
-        ok, grupos = MoodleService.asegurar_grupos_semana(course_id, semana_bloque)
+        ok, grupos = MoodleService.asegurar_grupos_unidad(course_id, unidad)
         if not ok:
             return False, grupos
         params = {}
-        for i, s in enumerate(range(1, int(semana_bloque) + 1)):
-            params[f"members[{i}][groupid]"] = grupos[nombre_grupo_semana(s)]
+        for i, u in enumerate(range(1, int(unidad) + 1)):
+            params[f"members[{i}][groupid]"] = grupos[nombre_grupo_unidad(u)]
             params[f"members[{i}][userid]"] = moodle_user_id
         ok, datos = MoodleService._call("core_group_add_group_members", params)
         return ok, (None if ok else datos)
