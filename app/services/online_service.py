@@ -19,6 +19,7 @@ Reglas:
     0 verde, 1 amarillo (baja), 2 naranja (preventiva), 3 o más rojo (máxima).
 """
 import datetime
+import os
 import secrets
 
 from app.config.conexion import get_connection
@@ -441,6 +442,11 @@ def _sincronizar_moodle(con, cur, al, plan):
     return errores
 
 
+def modo_prueba():
+    """ONLINE_MODO_PRUEBA=1 (solo QA): cada pago abre su unidad de inmediato, sin esperar la fecha del calendario."""
+    return (os.getenv("ONLINE_MODO_PRUEBA") or "").strip() == "1"
+
+
 def habilitar_alumno(con, cur, id_alumno, ctx=None):
     """Habilita las semanas pagadas cuya fecha ya llegó y las aplica en Moodle. Regresa resumen."""
     ctx = ctx or _Contexto(cur)
@@ -457,7 +463,7 @@ def habilitar_alumno(con, cur, id_alumno, ctx=None):
     habilitadas = []
     for fila in cur.fetchall():
         g = int(fila["semana_global"])
-        if inicio_semana(grupo, g) > f:
+        if inicio_semana(grupo, g) > f and not modo_prueba():
             break
         limite = fecha_limite(fila["fecha_pago"], grupo, g, al)
         cur.execute("""
