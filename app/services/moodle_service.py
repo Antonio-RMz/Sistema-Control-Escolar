@@ -123,6 +123,11 @@ class MoodleService:
             "enrolments[0][userid]": moodle_user_id,
             "enrolments[0][courseid]": course_id,
         })
+        # Moodle inscribe y después intenta mandar el mensaje de bienvenida del curso; si ese correo falla
+        # responde con error aunque la inscripción ya quedó. Se sigue: si no quedó, agregarlo al grupo fallará.
+        if not ok and "Message was not sent" in str(datos):
+            log.warning("Moodle: curso %s sin mensaje de bienvenida para el usuario %s; se continúa.", course_id, moodle_user_id)
+            return True, None
         return ok, (None if ok else datos)
 
     @staticmethod
