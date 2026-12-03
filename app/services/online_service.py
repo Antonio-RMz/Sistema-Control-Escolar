@@ -422,15 +422,18 @@ def _sincronizar_moodle(con, cur, al, plan):
         if not error and not bloque["cursos"]:
             error = f"El bloque {bloque['bloque']} del trimestre {bloque['trimestre']} no tiene cursos configurados."
         if not error:
+            # Se intentan todos los cursos del bloque: si uno falla, los demás sí se abren.
+            # Cada error empieza con el nombre del curso (el detalle del alumno lo muestra por materia).
+            fallas = []
             for curso in bloque["cursos"]:
                 if not curso.get("moodle_course_id"):
-                    error = f"El curso «{curso['nombre']}» no tiene ID de Moodle."
-                    break
+                    fallas.append(f"{curso['nombre']}: no tiene curso de Moodle.")
+                    continue
                 ok, e = MoodleService.habilitar_unidad_en_curso(user_id, int(curso["moodle_course_id"]), semana_max,
                                                                   int(bloque["semanas"]))
                 if not ok:
-                    error = f"{curso['nombre']}: {e}"
-                    break
+                    fallas.append(f"{curso['nombre']}: {e}")
+            error = " | ".join(fallas) or None
         ids = [f["id"] for f, _ in items]
         marcas = ",".join(["%s"] * len(ids))
         if error:
