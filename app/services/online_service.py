@@ -610,7 +610,7 @@ class OnlineService:
         for g in range(desde, desde + n):
             ini_g = inicio_semana(grupo, g)
             pos = plan["mapa"][g - 1]
-            inmediata = ini_g <= f
+            inmediata = ini_g <= f or modo_prueba()
             detalle.append({
                 "semana": g, "trimestre": pos["trimestre"], "bloque": pos["bloque"], "semana_bloque": pos["semana_bloque"],
                 "unidades": pos["unidades"], "cursos": pos["cursos"],
