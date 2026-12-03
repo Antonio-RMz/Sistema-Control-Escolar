@@ -160,12 +160,13 @@ class MoodleService:
         Matricula al alumno en el curso y lo agrega a los grupos Unidad_1..Unidad_N (acumulativo),
         así ve cada sección de unidad restringida por grupo hasta la unidad N. Regresa (ok, error).
         """
-        ok, err = MoodleService.matricular_en_curso(moodle_user_id, course_id)
-        if not ok:
-            return False, err
+        # Primero los grupos: así existen (y se pueden usar en las restricciones) aunque la inscripción falle.
         ok, grupos = MoodleService.asegurar_grupos_unidad(course_id, unidad)
         if not ok:
             return False, grupos
+        ok, err = MoodleService.matricular_en_curso(moodle_user_id, course_id)
+        if not ok:
+            return False, err
         params = {}
         for i, u in enumerate(range(1, int(unidad) + 1)):
             params[f"members[{i}][groupid]"] = grupos[nombre_grupo_unidad(u)]
