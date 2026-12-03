@@ -160,13 +160,14 @@ class MoodleService:
         return True, grupos
 
     @staticmethod
-    def habilitar_unidad_en_curso(moodle_user_id, course_id, unidad):
+    def habilitar_unidad_en_curso(moodle_user_id, course_id, unidad, total_unidades=None):
         """
         Matricula al alumno en el curso y lo agrega a los grupos Unidad_1..Unidad_N (acumulativo),
-        así ve cada sección de unidad restringida por grupo hasta la unidad N. Regresa (ok, error).
+        así ve cada sección de unidad restringida por grupo hasta la unidad N. Crea de una vez los grupos de
+        todas las unidades del bloque (total_unidades) para poder restringir cada sección. Regresa (ok, error).
         """
         # Primero los grupos: así existen (y se pueden usar en las restricciones) aunque la inscripción falle.
-        ok, grupos = MoodleService.asegurar_grupos_unidad(course_id, unidad)
+        ok, grupos = MoodleService.asegurar_grupos_unidad(course_id, max(int(unidad), int(total_unidades or 0)))
         if not ok:
             return False, grupos
         ok, err = MoodleService.matricular_en_curso(moodle_user_id, course_id)

@@ -425,7 +425,8 @@ def _sincronizar_moodle(con, cur, al, plan):
                 if not curso.get("moodle_course_id"):
                     error = f"El curso «{curso['nombre']}» no tiene ID de Moodle."
                     break
-                ok, e = MoodleService.habilitar_unidad_en_curso(user_id, int(curso["moodle_course_id"]), semana_max)
+                ok, e = MoodleService.habilitar_unidad_en_curso(user_id, int(curso["moodle_course_id"]), semana_max,
+                                                                  int(bloque["semanas"]))
                 if not ok:
                     error = f"{curso['nombre']}: {e}"
                     break
