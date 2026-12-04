@@ -46,7 +46,17 @@ _NO_ACTIVIDAD = {"label", "resource", "url", "page", "folder", "book", "imscp", 
 _TIPOS = {"assign": "Tarea", "quiz": "Cuestionario", "forum": "Foro", "workshop": "Taller", "lesson": "Lección",
           "h5pactivity": "H5P", "glossary": "Glosario", "wiki": "Wiki", "choice": "Consulta", "feedback": "Encuesta",
           "data": "Base de datos", "lti": "Herramienta externa", "scorm": "SCORM"}
-_RE_UNIDAD = re.compile(r"(?:unidad|semana|m[oó]dulo|tema|bloque|parcial)\s*(\d+)", re.IGNORECASE)
+# "Unidad 3", "UNIDAD III", "Módulo 3", "Semana 3"… (número arábigo o romano hasta X)
+_RE_UNIDAD = re.compile(r"(?:unidad|semana|m[oó]dulo|tema|bloque|parcial)\s*[:.#-]?\s*(\d+|[ivx]+)(?![a-z])", re.IGNORECASE)
+_ROMANOS = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10}
+
+
+def _numero_unidad(texto):
+    m = _RE_UNIDAD.search(texto or "")
+    if not m:
+        return None
+    v = m.group(1).lower()
+    return int(v) if v.isdigit() else _ROMANOS.get(v)
 
 
 def _grupos_en_restriccion(nodo):
@@ -70,8 +80,7 @@ def _unidad_de_seccion(seccion, unidad_por_grupo):
     unidades = [unidad_por_grupo[g] for g in _grupos_en_restriccion(restr) if g in unidad_por_grupo]
     if unidades:
         return min(unidades)
-    m = _RE_UNIDAD.search(seccion.get("name") or "")
-    return int(m.group(1)) if m else None
+    return _numero_unidad(seccion.get("name"))
 
 
 def _fecha(epoch):
