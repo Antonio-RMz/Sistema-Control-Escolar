@@ -19,6 +19,7 @@ Reglas:
     0 verde, 1 amarillo (baja), 2 naranja (preventiva), 3 o más rojo (máxima).
 """
 import datetime
+import json
 import os
 import secrets
 
@@ -148,18 +149,43 @@ def validar_bloques(bloques):
     return errores
 
 
-def mapa_semanas(bloques):
+def mapa_semanas(bloques, orden=None):
     """
     Lista de 78 posiciones: semana global → trimestre, bloque y semana dentro del bloque.
     Cada semana es una unidad de los cursos del bloque: `semana_bloque` = unidad, `unidades` = total del bloque.
+    `orden` ({trimestre: [bloques]}) cambia el orden de los bloques dentro de un trimestre (orden especial del alumno).
     """
     mapa = []
-    for b in sorted(bloques, key=lambda x: (int(x["trimestre"]), int(x["bloque"]))):
+    for b in sorted(bloques, key=lambda x: clave_bloque(x, orden)):
         cursos = [c["nombre"] for c in sorted(b.get("cursos") or [], key=lambda c: int(c["orden"]))]
         for s in range(1, int(b["semanas"]) + 1):
             mapa.append({"semana": len(mapa) + 1, "trimestre": int(b["trimestre"]), "bloque": int(b["bloque"]),
                          "semana_bloque": s, "unidades": int(b["semanas"]), "cursos": cursos, "id_plan_bloque": b["id"]})
     return mapa
+
+
+def clave_bloque(b, orden=None):
+    """Llave para ordenar los bloques: (trimestre, lugar del bloque en ese trimestre)."""
+    t, n = int(b["trimestre"]), int(b["bloque"])
+    seq = (orden or {}).get(t)
+    return (t, seq.index(n) if seq and n in seq else n)
+
+
+def leer_orden(valor):
+    """Orden especial guardado en tb_alumnos.online_orden_bloques → {trimestre: [bloques]} (solo los válidos)."""
+    try:
+        datos = json.loads(valor) if isinstance(valor, str) and valor.strip() else (valor or {})
+    except ValueError:
+        return {}
+    orden = {}
+    for t, seq in (datos.items() if isinstance(datos, dict) else []):
+        try:
+            t, seq = int(t), [int(x) for x in seq]
+        except (TypeError, ValueError):
+            continue
+        if 1 <= t <= 6 and sorted(seq) == [1, 2, 3] and seq != [1, 2, 3]:
+            orden[t] = seq
+    return orden
 
 
 def posicion(pos):
@@ -283,7 +309,10 @@ class _Contexto:
         return self.planes[id_plan]
 
     def calendario(self, al):
-        """(grupo, plan, problema) del alumno."""
+        """
+        (grupo, plan, problema) del alumno. Si el alumno tiene orden especial, el plan trae su propio mapa de semanas;
+        si tiene desfase, el grupo trae su calendario recorrido. Todo lo demás usa estos dos sin saber de excepciones.
+        """
         grupo = self.grupo(al.get("idGrupo"))
         err = problema_calendario(grupo)
         if err:
@@ -291,6 +320,18 @@ class _Contexto:
         plan = self.plan(grupo["id_plan"])
         if not plan["mapa"]:
             return grupo, plan, "El plan de bloques está incompleto: " + " ".join(plan["errores"])
+        orden = leer_orden(al.get("online_orden_bloques"))
+        if orden:
+            llave = (grupo["id_plan"], json.dumps(orden, sort_keys=True))
+            if llave not in self.planes:
+                self.planes[llave] = dict(plan, mapa=mapa_semanas(plan["bloques"], orden), orden=orden,
+                                          bloques=sorted(plan["bloques"], key=lambda b: clave_bloque(b, orden)))
+            plan = self.planes[llave]
+        desfase = int(al.get("online_desfase_semanas") or 0)
+        if desfase:
+            delta = datetime.timedelta(weeks=desfase)
+            grupo = dict(grupo, fecha_inicio=grupo["fecha_inicio"] + delta, fecha_clase=grupo["fecha_clase"] + delta,
+                         fecha_clase_grupo=grupo["fecha_clase"], desfase=desfase)
         return grupo, plan, None
 
 
@@ -340,11 +381,40 @@ def calcular_estado(al, grupo, plan, pagadas, problema=None, f=None):
     return est
 
 
+_COLS_EXCEPCION = {"ok": False}
+
+
+def tiene_excepcion(cur):
+    """True si ya se corrió scripts/2026-12-03_online_orden_especial.sql (se cachea solo cuando ya existe)."""
+    if not _COLS_EXCEPCION["ok"]:
+        cur.execute("""
+            SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tb_alumnos'
+              AND COLUMN_NAME IN ('online_orden_bloques', 'online_desfase_semanas')
+        """)
+        _COLS_EXCEPCION["ok"] = int(cur.fetchone()["n"]) == 2
+    return _COLS_EXCEPCION["ok"]
+
+
+def cols_excepcion(cur):
+    if tiene_excepcion(cur):
+        return "a.online_orden_bloques, a.online_desfase_semanas"
+    return "NULL AS online_orden_bloques, 0 AS online_desfase_semanas"
+
+
+def excepcion_info(grupo, plan):
+    """Resumen del orden especial para las pantallas (None si sigue el calendario normal de su grupo)."""
+    orden = (plan or {}).get("orden") or {}
+    desfase = int((grupo or {}).get("desfase") or 0)
+    if not orden and not desfase:
+        return None
+    return {"orden": {str(t): seq for t, seq in orden.items()}, "desfase": desfase}
+
+
 def _alumno(cur, id_alumno, bloquear=False):
     cur.execute(f"""
         SELECT a.idAlumno, a.nombre, a.apPaterno, a.apMaterno, a.numeroControl, a.correoAlumno, a.celularAlumno,
                a.statusAlumno, a.modalidad_estudio, a.dia_pago, a.idGrupo, a.moodle_user_id, a.moodle_username,
-               a.trimestre_inicio_online, a.semana_inicio_online
+               a.trimestre_inicio_online, a.semana_inicio_online, {cols_excepcion(cur)}
         FROM tb_alumnos a WHERE a.idAlumno = %s {'FOR UPDATE' if bloquear else ''}
     """, (id_alumno,))
     al = cur.fetchone()
@@ -480,6 +550,31 @@ def habilitar_alumno(con, cur, id_alumno, ctx=None):
     return {"idAlumno": id_alumno, "habilitadas": habilitadas, "errores_moodle": errores}
 
 
+def _pagos_reales(cur, id_alumno):
+    """Pagos capturados en el sistema (sin contar el movimiento de migración)."""
+    cur.execute("SELECT COUNT(*) AS n FROM tb_alumno_pagos WHERE id_alumno = %s AND metodo_pago <> 'MIGRACION'", (id_alumno,))
+    return int(cur.fetchone()["n"])
+
+
+def _vista_migracion(cur, ctx, al, grupo):
+    """Datos para migrar a un alumno que ya cursaba online: bloques de cada trimestre y en qué trimestre va su grupo."""
+    if problema_calendario(grupo):
+        return None
+    plan = ctx.plan(grupo["id_plan"])
+    g = semana_calendario(grupo, hoy())
+    puede, motivo = True, None
+    if not tiene_excepcion(cur):
+        puede, motivo = False, "Falta correr en la base de datos el script scripts/2026-12-03_online_orden_especial.sql."
+    elif _pagos_reales(cur, al["idAlumno"]):
+        puede, motivo = False, "El alumno ya tiene pagos registrados en el sistema."
+    return {
+        "permitido": puede, "mensaje": motivo,
+        "trimestre_grupo": (g - 1) // SEMANAS_TRIMESTRE + 1 if 1 <= g <= TOTAL_SEMANAS else None,
+        "bloques": [{"trimestre": int(b["trimestre"]), "bloque": int(b["bloque"]), "semanas": int(b["semanas"]),
+                     "cursos": [c["nombre"] for c in b["cursos"]]} for b in plan["bloques"]],
+    }
+
+
 # ---------------------------------------------------------------------------- servicio público
 
 class OnlineService:
@@ -498,7 +593,7 @@ class OnlineService:
             cur.execute(f"""
                 SELECT a.idAlumno, a.nombre, a.apPaterno, a.apMaterno, a.numeroControl, a.correoAlumno, a.celularAlumno,
                        a.statusAlumno, a.dia_pago, a.moodle_user_id, a.moodle_username, a.trimestre_inicio_online,
-                       a.semana_inicio_online, a.idGrupo,
+                       a.semana_inicio_online, a.idGrupo, {cols_excepcion(cur)},
                        (SELECT COUNT(*) FROM tb_alumno_semanas_online s WHERE s.id_alumno = a.idAlumno) AS pagadas,
                        (SELECT COUNT(*) FROM tb_alumno_semanas_online s WHERE s.id_alumno = a.idAlumno AND s.estatus = 'EN_ESPERA') AS en_espera,
                        (SELECT COUNT(*) FROM tb_alumno_semanas_online s WHERE s.id_alumno = a.idAlumno AND s.estatus = 'HABILITADA' AND s.moodle_sincronizado = 0) AS sin_sincronizar
@@ -526,7 +621,8 @@ class OnlineService:
                     "tiene_moodle": bool(al["moodle_user_id"]),
                     "idGrupo": al["idGrupo"],
                     "grupo": grupo["clave"] if grupo else None,
-                    "grupo_inicio": _iso(grupo["fecha_clase"]) if grupo else None,
+                    "grupo_inicio": _iso(grupo.get("fecha_clase_grupo") or grupo["fecha_clase"]) if grupo else None,
+                    "orden_especial": excepcion_info(grupo, plan),
                     "estado": est,
                 })
             return {"success": True, "alumnos": salida}, 200
@@ -586,8 +682,10 @@ class OnlineService:
                     "moodle_username": al["moodle_username"], "tiene_moodle": bool(al["moodle_user_id"]),
                     "dia_pago": dia_cobro(al),
                 },
-                "grupo": grupo and {"id": grupo["id"], "clave": grupo["clave"], "fecha_inicio": _iso(grupo["fecha_clase"]),
+                "grupo": grupo and {"id": grupo["id"], "clave": grupo["clave"],
+                                    "fecha_inicio": _iso(grupo.get("fecha_clase_grupo") or grupo["fecha_clase"]),
                                     "dia_clase": grupo["dia_clase"]},
+                "orden_especial": excepcion_info(grupo, plan),
                 "plan_bloques": plan and [{"id": b["id"], "trimestre": b["trimestre"], "bloque": b["bloque"], "semanas": b["semanas"],
                                            "cursos": [c["nombre"] for c in b["cursos"]]} for b in plan["bloques"]],
                 "estado": est,
@@ -794,7 +892,8 @@ class OnlineService:
         cur = con.cursor()
         try:
             al = _alumno(cur, id_alumno)
-            grupo = _Contexto(cur).grupo(al.get("idGrupo"))
+            ctx = _Contexto(cur)
+            grupo = ctx.grupo(al.get("idGrupo"))
             v = ventana_cambio(grupo)
             pagadas = _contar_pagadas(cur, id_alumno)
             if v["permitido"] and pagadas:
@@ -805,7 +904,139 @@ class OnlineService:
                            "modalidad_estudio": al["modalidad_estudio"], "moodle_username": al.get("moodle_username") or username_moodle(al)},
                 "grupo": grupo and {"id": grupo["id"], "clave": grupo["clave"], "dia_clase": grupo["dia_clase"]},
                 "ventana": v,
+                "migracion": _vista_migracion(cur, ctx, al, grupo),
             }, 200
+        finally:
+            cur.close()
+            con.close()
+
+    @staticmethod
+    def migrar_alumno(id_alumno, data, usuario="SISTEMA"):
+        """
+        Alumno que ya cursaba online antes del sistema (se le habilitaban las semanas a mano). Sin esperar la ventana
+        de cambio: se indica el trimestre que cursa, con qué bloque empezó ese trimestre y cuántas unidades lleva
+        pagadas. Esas unidades se registran como un solo movimiento "MIGRACION" ($0, ya abiertas) y su calendario se
+        recorre (desfase) para que quede al corriente: no sale atrasado ni con pagos adelantados. Se puede repetir
+        para corregir mientras el alumno no tenga pagos reales en el sistema.
+        """
+        con = get_connection()
+        cur = con.cursor()
+        try:
+            if not tiene_excepcion(cur):
+                raise OnlineError("Falta correr en la base de datos el script scripts/2026-12-03_online_orden_especial.sql.")
+            al = _alumno(cur, id_alumno, bloquear=True)
+            ctx = _Contexto(cur)
+            grupo = ctx.grupo(al.get("idGrupo"))
+            err = problema_calendario(grupo)
+            if err:
+                raise OnlineError(err + ".")
+            plan = ctx.plan(grupo["id_plan"])
+            if not plan["mapa"]:
+                raise OnlineError("El plan de bloques está incompleto: " + " ".join(plan["errores"]))
+            if _pagos_reales(cur, id_alumno):
+                raise OnlineError("El alumno ya tiene pagos registrados en el sistema; la migración solo es para quien aún no tiene pagos.")
+
+            try:
+                t = int(data.get("trimestre") or 0)
+                bloque_inicio = int(data.get("bloque_inicio") or 1)
+                n = int(data.get("unidades_pagadas") or 0)
+            except (TypeError, ValueError):
+                raise OnlineError("Trimestre, bloque o unidades inválidos.")
+            if not 1 <= t <= 6:
+                raise OnlineError("El trimestre debe ser del 1 al 6.")
+            if bloque_inicio not in (1, 2, 3):
+                raise OnlineError("El bloque con el que empezó debe ser 1, 2 o 3.")
+            ini = (t - 1) * SEMANAS_TRIMESTRE + 1
+            if not 0 <= n <= TOTAL_SEMANAS - ini + 1:
+                raise OnlineError(f"Las unidades pagadas deben ser entre 0 y {TOTAL_SEMANAS - ini + 1}.")
+            dia = str(data.get("dia_pago") or grupo["dia_clase"]).upper()
+            if dia not in DIAS_COBRO:
+                raise OnlineError("El día de cobro debe ser sábado o domingo.")
+
+            # Cuenta de Moodle: la que ya usa el alumno (si se escribe su usuario) o la de su matrícula
+            usuario_moodle = str(data.get("moodle_username") or "").strip().lower()
+            # Su matrícula (o el usuario ya guardado) se busca o se crea igual que en la integración normal
+            if usuario_moodle and usuario_moodle != (al.get("moodle_username") or username_moodle(al)).lower():
+                if not MoodleService.configurado():
+                    raise OnlineError("Moodle no está configurado (MOODLE_URL / MOODLE_TOKEN).")
+                existente = MoodleService.buscar_usuario(usuario_moodle)
+                if not existente:
+                    raise OnlineError(f"No existe en Moodle el usuario «{usuario_moodle}». Revisa con qué usuario entra el alumno.")
+                cur.execute("UPDATE tb_alumnos SET moodle_user_id = %s, moodle_username = %s WHERE idAlumno = %s",
+                            (existente["id"], usuario_moodle, id_alumno))
+                al["moodle_user_id"], al["moodle_username"] = existente["id"], usuario_moodle
+            else:
+                _, err_moodle = asegurar_usuario_moodle(cur, al, data.get("moodle_password"))
+                if err_moodle:
+                    con.rollback()
+                    raise OnlineError(f"No se pudo crear la cuenta en Moodle: {err_moodle}. El alumno no fue migrado.")
+
+            orden = {} if bloque_inicio == 1 else {t: [(bloque_inicio - 1 + i) % 3 + 1 for i in range(3)]}
+            # Desfase: que sus unidades vencidas (día de cobro ya pasado) sean exactamente las que lleva pagadas
+            f = hoy()
+            off = 1 if dia == "DOMINGO" else 0
+            g_hoy = semana_calendario(grupo, f)
+            g_due = g_hoy if f > inicio_semana(grupo, g_hoy) + datetime.timedelta(days=off) else g_hoy - 1
+            desfase = g_due - ini + 1 - n
+
+            # Si se corrige una migración anterior, se reemplaza
+            cur.execute("""
+                DELETE s FROM tb_alumno_semanas_online s JOIN tb_alumno_pagos p ON p.id = s.id_pago
+                WHERE p.id_alumno = %s AND p.metodo_pago = 'MIGRACION'
+            """, (id_alumno,))
+            cur.execute("DELETE FROM tb_alumno_pagos WHERE id_alumno = %s AND metodo_pago = 'MIGRACION'", (id_alumno,))
+            cur.execute("""
+                UPDATE tb_alumnos SET modalidad_estudio = 'ONLINE', dia_pago = %s, semana_inicio_online = %s,
+                    trimestre_inicio_online = %s, online_orden_bloques = %s, online_desfase_semanas = %s
+                WHERE idAlumno = %s
+            """, (dia, ini, t, json.dumps({str(k): v for k, v in orden.items()}) if orden else None, desfase, id_alumno))
+            al.update({"modalidad_estudio": "ONLINE", "dia_pago": dia, "semana_inicio_online": ini, "trimestre_inicio_online": t,
+                       "online_orden_bloques": json.dumps(orden) if orden else None, "online_desfase_semanas": desfase})
+            grupo_al, plan_al, _ = ctx.calendario(al)
+
+            id_pago = None
+            if n:
+                pos = plan_al["mapa"][ini - 1]
+                cur.execute("""
+                    INSERT INTO tb_alumno_pagos
+                        (id_alumno, fecha_pago, folio_ticket, semana_cubierta, semanas_pagadas, id_nivel_academico, mes_bloque,
+                         semana_desde, semana_hasta, monto, metodo_pago, observaciones, registrado_por)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 'MIGRACION', %s, %s)
+                """, (id_alumno, f, f"MIGRACION-{f:%Y%m%d}", ini, n, pos["trimestre"], pos["bloque"], ini, ini + n - 1,
+                      " ".join(x for x in ["Unidades pagadas antes del sistema.", (data.get("observaciones") or "").strip()] if x),
+                      usuario))
+                id_pago = cur.lastrowid
+                for g in range(ini, ini + n):
+                    cur.execute("""
+                        INSERT INTO tb_alumno_semanas_online (id_alumno, semana_global, id_pago, fecha_pago, estatus, fecha_habilitada)
+                        VALUES (%s, %s, %s, %s, 'HABILITADA', %s)
+                    """, (id_alumno, g, id_pago, f, ahora()))
+            con.commit()
+
+            resultado = habilitar_alumno(con, cur, id_alumno, ctx)
+            if id_pago:
+                sin_error = 0 if resultado["errores_moodle"] else 1
+                cur.execute("UPDATE tb_alumno_pagos SET sincronizado_moodle = %s, fecha_sincronizacion_moodle = IF(%s, NOW(), NULL) WHERE id = %s",
+                            (sin_error, sin_error, id_pago))
+            est = _actualizar_resumen_alumno(cur, al, grupo_al, plan_al)
+            con.commit()
+            cur.execute("SELECT moodle_username, moodle_password FROM tb_alumnos WHERE idAlumno = %s", (id_alumno,))
+            cred = cur.fetchone()
+            return {
+                "success": True,
+                "message": "Alumno migrado a online.",
+                "grupo": grupo["clave"],
+                "trimestre": t,
+                "orden": orden.get(t),
+                "desfase": desfase,
+                "unidades_pagadas": n,
+                "errores_moodle": resultado["errores_moodle"],
+                "moodle": {"username": cred["moodle_username"], "password": cred["moodle_password"]},
+                "estado": est,
+            }, 200
+        except Exception:
+            con.rollback()
+            raise
         finally:
             cur.close()
             con.close()

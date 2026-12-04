@@ -60,6 +60,15 @@ def cambiar_modalidad_online(id_alumno):
     return _responder(OnlineService.cambiar_modalidad_online, id_alumno, data)
 
 
+@online_bp.route("/online/alumnos/<int:id_alumno>/migrar", methods=["POST"])
+def migrar_alumno(id_alumno):
+    """Alumno que ya cursaba online antes del sistema: trimestre, bloque con el que empezó y unidades ya pagadas."""
+    data = request.get_json(silent=True) or {}
+    auditar("online_migracion", id_alumno=id_alumno, trimestre=data.get("trimestre"), bloque_inicio=data.get("bloque_inicio"),
+            unidades=data.get("unidades_pagadas"))
+    return _responder(OnlineService.migrar_alumno, id_alumno, data, usuario_solicitante())
+
+
 @online_bp.route("/online/alumnos/<int:id_alumno>/moodle/sincronizar", methods=["POST"])
 def sincronizar_moodle(id_alumno):
     return _responder(OnlineService.sincronizar_moodle, id_alumno)
