@@ -22,6 +22,7 @@ import datetime
 import json
 import os
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 
 from app.config.conexion import get_connection
 from app.services.alumnos_service import get_mexico_now
@@ -843,6 +844,72 @@ class OnlineService:
         finally:
             cur.close()
             con.close()
+
+    # -------------------------------------------------------------- actividades en Moodle
+
+    @staticmethod
+    def actividades_alumno(id_alumno):
+        """
+        Por cada materia que el alumno ya tiene abierta: sus unidades con las actividades de Moodle,
+        si las entregó y su calificación. Se consulta a Moodle en el momento (no se guarda).
+        """
+        con = get_connection()
+        cur = con.cursor()
+        try:
+            al = _alumno(cur, id_alumno)
+            grupo, plan, problema = _Contexto(cur).calendario(al)
+            if problema:
+                raise OnlineError(problema + ".")
+            if not al.get("moodle_user_id"):
+                raise OnlineError("El alumno todavía no tiene cuenta de Moodle.")
+            if not MoodleService.configurado():
+                raise OnlineError("Moodle no está configurado (MOODLE_URL / MOODLE_TOKEN).", 503)
+            cur.execute("SELECT semana_global FROM tb_alumno_semanas_online WHERE id_alumno = %s AND estatus = 'HABILITADA'",
+                        (id_alumno,))
+            abiertas = {}
+            for r in cur.fetchall():
+                g = int(r["semana_global"])
+                if 1 <= g <= len(plan["mapa"]):
+                    pos = plan["mapa"][g - 1]
+                    abiertas[pos["id_plan_bloque"]] = max(abiertas.get(pos["id_plan_bloque"], 0), int(pos["semana_bloque"]))
+        finally:
+            cur.close()
+            con.close()
+
+        # Materias en el orden en que el alumno cursa los bloques (respeta su orden especial)
+        vistos, trabajos = [], []
+        for pos in plan["mapa"]:
+            if pos["id_plan_bloque"] in abiertas and pos["id_plan_bloque"] not in vistos:
+                vistos.append(pos["id_plan_bloque"])
+        for id_bloque in vistos:
+            b = next(x for x in plan["bloques"] if x["id"] == id_bloque)
+            for c in sorted(b["cursos"], key=lambda c: int(c["orden"])):
+                trabajos.append((b, c))
+
+        uid = int(al["moodle_user_id"])
+
+        def consultar(trabajo):
+            b, c = trabajo
+            total, n = int(b["semanas"]), abiertas[b["id"]]
+            fila = {"trimestre": b["trimestre"], "bloque": b["bloque"], "curso": c["nombre"],
+                    "moodle_course_id": c.get("moodle_course_id"), "total_unidades": total, "unidades_abiertas": n,
+                    "unidades": [], "sin_unidad": [], "avisos": [], "error": None}
+            if not c.get("moodle_course_id"):
+                fila["error"] = "No tiene curso de Moodle capturado."
+                return fila
+            ok, datos = MoodleService.actividades_por_unidad(int(c["moodle_course_id"]), uid)
+            if not ok:
+                fila["error"] = str(datos)
+                return fila
+            fila["unidades"] = [{"unidad": u, "abierta": u <= n, "actividades": datos["unidades"].get(u, [])}
+                                for u in range(1, total + 1)]
+            fila["sin_unidad"] = datos["sin_unidad"]
+            fila["avisos"] = datos["avisos"]
+            return fila
+
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            cursos = list(ex.map(consultar, trabajos))
+        return {"success": True, "moodle_username": al.get("moodle_username"), "cursos": cursos}, 200
 
     # -------------------------------------------------------------- Moodle manual
 

@@ -10,10 +10,14 @@ Funciones de Moodle que debe tener autorizadas el servicio:
     core_user_create_users, core_user_get_users_by_field, core_user_update_users,
     enrol_manual_enrol_users, core_group_get_course_groups, core_group_create_groups,
     core_group_add_group_members, core_role_assign_roles (solo si se usa MOODLE_ROLE_ONLINE_ID)
+  Para ver entregas y calificaciones de cada alumno (pestaña Actividades):
+    core_course_get_contents, gradereport_user_get_grade_items, mod_assign_get_submissions
 """
+import datetime
 import json
 import logging
 import os
+import re
 import urllib.parse
 import urllib.request
 
@@ -35,6 +39,50 @@ def _endpoint():
 
 def nombre_grupo_unidad(unidad):
     return f"Unidad_{int(unidad)}"
+
+
+# Módulos que no son actividades del alumno (material de lectura, etiquetas, carpetas…)
+_NO_ACTIVIDAD = {"label", "resource", "url", "page", "folder", "book", "imscp", "subsection", "qbank"}
+_TIPOS = {"assign": "Tarea", "quiz": "Cuestionario", "forum": "Foro", "workshop": "Taller", "lesson": "Lección",
+          "h5pactivity": "H5P", "glossary": "Glosario", "wiki": "Wiki", "choice": "Consulta", "feedback": "Encuesta",
+          "data": "Base de datos", "lti": "Herramienta externa", "scorm": "SCORM"}
+_RE_UNIDAD = re.compile(r"(?:unidad|semana|m[oó]dulo|tema|bloque|parcial)\s*(\d+)", re.IGNORECASE)
+
+
+def _grupos_en_restriccion(nodo):
+    """Ids de grupo que aparecen en el JSON de restricciones de una sección."""
+    if isinstance(nodo, dict):
+        ids = [nodo["id"]] if nodo.get("type") == "group" and nodo.get("id") else []
+        for v in nodo.values():
+            ids += _grupos_en_restriccion(v)
+        return ids
+    if isinstance(nodo, list):
+        return [i for v in nodo for i in _grupos_en_restriccion(v)]
+    return []
+
+
+def _unidad_de_seccion(seccion, unidad_por_grupo):
+    """Unidad a la que pertenece una sección: por su restricción de grupo Unidad_N, o por su nombre ("Unidad 3")."""
+    try:
+        restr = json.loads(seccion.get("availability") or "null")
+    except (TypeError, ValueError):
+        restr = None
+    unidades = [unidad_por_grupo[g] for g in _grupos_en_restriccion(restr) if g in unidad_por_grupo]
+    if unidades:
+        return min(unidades)
+    m = _RE_UNIDAD.search(seccion.get("name") or "")
+    return int(m.group(1)) if m else None
+
+
+def _fecha(epoch):
+    return datetime.datetime.fromtimestamp(int(epoch)).isoformat(timespec="minutes") if epoch else None
+
+
+def _num(v):
+    try:
+        return round(float(v), 2)
+    except (TypeError, ValueError):
+        return None
 
 
 class MoodleService:
@@ -179,3 +227,80 @@ class MoodleService:
             params[f"members[{i}][userid]"] = moodle_user_id
         ok, datos = MoodleService._call("core_group_add_group_members", params)
         return ok, (None if ok else datos)
+
+    # ------------------------------------------------------------ entregas y calificaciones
+
+    @staticmethod
+    def actividades_por_unidad(course_id, moodle_user_id):
+        """
+        Actividades del curso agrupadas por unidad, con la entrega y la calificación del alumno.
+        La unidad de cada sección sale de su restricción por grupo (Unidad_N) o de su nombre ("Unidad 3").
+        Regresa (ok, {"unidades": {n: [actividad]}, "sin_unidad": [actividad], "avisos": [...]} | error).
+        """
+        ok, secciones = MoodleService._call("core_course_get_contents", {"courseid": course_id})
+        if not ok:
+            return False, secciones
+        ok_g, grupos = MoodleService.grupos_del_curso(course_id)
+        unidad_por_grupo = {}
+        if ok_g:
+            for nombre, gid in grupos.items():
+                m = re.fullmatch(r"Unidad_(\d+)", nombre or "")
+                if m:
+                    unidad_por_grupo[gid] = int(m.group(1))
+
+        avisos = []
+        # Calificaciones del alumno por actividad (cmid)
+        notas = {}
+        ok_n, datos = MoodleService._call("gradereport_user_get_grade_items", {"courseid": course_id, "userid": moodle_user_id})
+        if ok_n:
+            for ug in (datos or {}).get("usergrades") or []:
+                for gi in ug.get("gradeitems") or []:
+                    if gi.get("cmid"):
+                        notas[int(gi["cmid"])] = gi
+        else:
+            avisos.append(f"Calificaciones: {datos}")
+
+        actividades, asignaciones = [], {}
+        for s in secciones or []:
+            unidad = _unidad_de_seccion(s, unidad_por_grupo)
+            for m in s.get("modules") or []:
+                if m.get("modname") in _NO_ACTIVIDAD or m.get("deletioninprogress"):
+                    continue
+                gi = notas.get(int(m["id"])) or {}
+                act = {
+                    "unidad": unidad, "seccion": s.get("name"), "cmid": m["id"], "nombre": m.get("name"),
+                    "tipo": _TIPOS.get(m.get("modname"), m.get("modname")), "url": m.get("url"),
+                    "visible": bool(m.get("visible", 1)),
+                    "entrega": None, "fecha_entrega": None,
+                    "calificacion": _num(gi.get("graderaw")), "calificacion_max": _num(gi.get("grademax")),
+                    "calificacion_txt": gi.get("gradeformatted") if gi.get("graderaw") is not None else None,
+                    "fecha_calificacion": _fecha(gi.get("gradedategraded")),
+                }
+                if m.get("modname") == "assign" and m.get("instance"):
+                    asignaciones[int(m["instance"])] = act
+                actividades.append(act)
+
+        # Entregas de las tareas: una sola llamada por curso
+        if asignaciones:
+            params = {f"assignmentids[{i}]": a for i, a in enumerate(asignaciones)}
+            ok_e, datos = MoodleService._call("mod_assign_get_submissions", params)
+            if ok_e:
+                for a in (datos or {}).get("assignments") or []:
+                    act = asignaciones.get(int(a.get("assignmentid") or 0))
+                    if not act:
+                        continue
+                    act["entrega"] = "SIN_ENTREGAR"
+                    for sub in a.get("submissions") or []:
+                        if int(sub.get("userid") or 0) != int(moodle_user_id):
+                            continue
+                        estado = sub.get("status")
+                        act["entrega"] = {"submitted": "ENTREGADA", "draft": "BORRADOR"}.get(estado, "SIN_ENTREGAR")
+                        if act["entrega"] != "SIN_ENTREGAR":
+                            act["fecha_entrega"] = _fecha(sub.get("timemodified"))
+            else:
+                avisos.append(f"Entregas: {datos}")
+
+        unidades, sin_unidad = {}, []
+        for act in actividades:
+            (unidades.setdefault(act["unidad"], []) if act["unidad"] else sin_unidad).append(act)
+        return True, {"unidades": unidades, "sin_unidad": sin_unidad, "avisos": avisos}

@@ -75,6 +75,12 @@ def migrar_alumno(id_alumno):
     return _responder(OnlineService.migrar_alumno, id_alumno, data, usuario_solicitante())
 
 
+@online_bp.route("/online/alumnos/<int:id_alumno>/actividades", methods=["GET"])
+def actividades_alumno(id_alumno):
+    """Por materia y unidad: actividades de Moodle, si el alumno las entregó y su calificación."""
+    return _responder(OnlineService.actividades_alumno, id_alumno)
+
+
 @online_bp.route("/online/alumnos/<int:id_alumno>/moodle/sincronizar", methods=["POST"])
 def sincronizar_moodle(id_alumno):
     return _responder(OnlineService.sincronizar_moodle, id_alumno)
