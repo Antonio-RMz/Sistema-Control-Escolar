@@ -911,6 +911,21 @@ class OnlineService:
             con.close()
 
     @staticmethod
+    def verificar_usuario_moodle(username):
+        """¿Existe este usuario en Moodle? Para confirmar la cuenta de un alumno antes de migrarlo."""
+        username = str(username or "").strip().lower()
+        if not username:
+            raise OnlineError("Escribe el usuario de Moodle.")
+        if not MoodleService.configurado():
+            raise OnlineError("Moodle no está configurado (MOODLE_URL / MOODLE_TOKEN).")
+        u = MoodleService.buscar_usuario(username)
+        if not u:
+            return {"success": True, "existe": False, "username": username}, 200
+        return {"success": True, "existe": True, "username": username, "id": u.get("id"),
+                "nombre": u.get("fullname") or " ".join(x for x in [u.get("firstname"), u.get("lastname")] if x),
+                "correo": u.get("email"), "suspendido": bool(u.get("suspended"))}, 200
+
+    @staticmethod
     def migrar_alumno(id_alumno, data, usuario="SISTEMA"):
         """
         Alumno que ya cursaba online antes del sistema (se le habilitaban las semanas a mano). Sin esperar la ventana
@@ -953,15 +968,17 @@ class OnlineService:
             if dia not in DIAS_COBRO:
                 raise OnlineError("El día de cobro debe ser sábado o domingo.")
 
-            # Cuenta de Moodle: la que ya usa el alumno (si se escribe su usuario) o la de su matrícula
+            # Cuenta de Moodle: si ya tiene, se usa la suya y NUNCA se crea otra; si no, se crea como en la integración normal
             usuario_moodle = str(data.get("moodle_username") or "").strip().lower()
-            # Su matrícula (o el usuario ya guardado) se busca o se crea igual que en la integración normal
-            if usuario_moodle and usuario_moodle != (al.get("moodle_username") or username_moodle(al)).lower():
+            tiene_cuenta = str(data.get("tiene_cuenta_moodle") or "").strip().lower() in ("1", "true", "si", "sí")
+            if tiene_cuenta:
+                if not usuario_moodle:
+                    raise OnlineError("Escribe el usuario con el que el alumno ya entra a Moodle.")
                 if not MoodleService.configurado():
                     raise OnlineError("Moodle no está configurado (MOODLE_URL / MOODLE_TOKEN).")
                 existente = MoodleService.buscar_usuario(usuario_moodle)
                 if not existente:
-                    raise OnlineError(f"No existe en Moodle el usuario «{usuario_moodle}». Revisa con qué usuario entra el alumno.")
+                    raise OnlineError(f"No existe en Moodle el usuario «{usuario_moodle}». Revisa con qué usuario entra el alumno; no se creó ninguna cuenta.")
                 cur.execute("UPDATE tb_alumnos SET moodle_user_id = %s, moodle_username = %s WHERE idAlumno = %s",
                             (existente["id"], usuario_moodle, id_alumno))
                 al["moodle_user_id"], al["moodle_username"] = existente["id"], usuario_moodle

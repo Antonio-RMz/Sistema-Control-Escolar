@@ -60,6 +60,12 @@ def cambiar_modalidad_online(id_alumno):
     return _responder(OnlineService.cambiar_modalidad_online, id_alumno, data)
 
 
+@online_bp.route("/online/moodle/usuario", methods=["GET"])
+def verificar_usuario_moodle():
+    """Confirma si un usuario existe en Moodle (para alumnos que ya tienen cuenta)."""
+    return _responder(OnlineService.verificar_usuario_moodle, request.args.get("username"))
+
+
 @online_bp.route("/online/alumnos/<int:id_alumno>/migrar", methods=["POST"])
 def migrar_alumno(id_alumno):
     """Alumno que ya cursaba online antes del sistema: trimestre, bloque con el que empezó y unidades ya pagadas."""
