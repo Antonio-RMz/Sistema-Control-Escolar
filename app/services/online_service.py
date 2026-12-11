@@ -747,20 +747,7 @@ class OnlineService:
             atraso = int(est.get("atraso") or 0)
             texto_colegiatura = "Al corriente" if atraso == 0 else f"Atrasado: {atraso} {'unidad' if atraso == 1 else 'unidades'}"
 
-            cur.execute("""
-                SELECT fecha_pago, folio_ticket, semanas_pagadas AS unidades_pagadas, monto, metodo_pago
-                FROM tb_alumno_pagos
-                WHERE id_alumno = %s AND metodo_pago <> 'MIGRACION'
-                ORDER BY created_at DESC, id DESC LIMIT 20
-            """, (id_alumno,))
-            pagos = [{
-                "fecha_pago": _iso(p["fecha_pago"]),
-                "folio_ticket": p["folio_ticket"],
-                "unidades_pagadas": int(p["unidades_pagadas"] or 0),
-                "monto": float(p["monto"]) if p["monto"] is not None else None,
-                "metodo_pago": p["metodo_pago"],
-            } for p in cur.fetchall()]
-
+            # Sin historial de pagos: el alumno no lo ve en Moodle
             return {
                 "success": True,
                 "alumno": {"nombre": _nombre(al), "numeroControl": al["numeroControl"]},
@@ -777,7 +764,6 @@ class OnlineService:
                     "total_unidades": ubic["unidades"],
                 },
                 "materias_activas": materias_activas,
-                "pagos": pagos,
             }, 200
         finally:
             cur.close()

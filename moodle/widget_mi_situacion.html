@@ -3,7 +3,7 @@
   var box = document.getElementById('ice-situacion-body');
   if (!box) return;
 
-  // El historial ahora va dentro de la tarjeta; el modal anterior ya no se usa.
+  // El modal de pagos de la versión anterior ya no se usa: el alumno no ve su historial de pagos.
   var modalViejo = document.getElementById('ice-pagos-modal');
   if (modalViejo) modalViejo.style.display = 'none';
 
@@ -34,7 +34,6 @@
 
       /* tablas */
       '.ice-sit .seccion{margin-top:20px}',
-      '.ice-sit .seccion-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}',
       '.ice-sit table{width:100%;border-collapse:collapse;font-size:14px}',
       '.ice-sit th{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--soft)}',
       '.ice-sit td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}',
@@ -48,10 +47,6 @@
       '.ice-sit a.ir:hover{text-decoration:underline}',
       '.ice-sit .vacio{padding:14px 12px;color:var(--muted);font-size:14px}',
 
-      '.ice-sit .btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer}',
-      '.ice-sit .btn:hover{border-color:#cbd5e1;background:var(--soft)}',
-      '.ice-sit .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}',
-      '.ice-sit .pagos{margin-top:10px}',
 
       /* calificaciones */
       '.ice-sit details.curso{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:10px}',
@@ -110,11 +105,6 @@
   function diaSemana(iso) {
     var p = partes(iso);
     return p ? DIAS[new Date(p.a, p.m - 1, p.d).getDay()] : '';
-  }
-  function dinero(n) {
-    if (n == null) return '';
-    try { return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n); }
-    catch (e) { return '$' + Number(n).toFixed(2); }
   }
   // "INFORMATICA I" -> "Informatica I", respetando números romanos y conectores
   function nombreMateria(s) {
@@ -254,7 +244,6 @@
     var col = d.colegiatura || {};
     var av = d.avance || {};
     var mats = d.materias_activas || [];
-    var pagos = d.pagos || [];
     var color = COLORES[col.color] || COLORES.VERDE;
 
     // Colegiatura
@@ -307,22 +296,6 @@
       ? '<div class="marco"><table><thead><tr><th class="num">#</th><th>Materia</th><th class="der">Acceso</th></tr></thead><tbody>' + filasMaterias + '</tbody></table></div>'
       : '<div class="marco"><div class="vacio">No tienes materias activas en este momento.</div></div>';
 
-    // Pagos
-    var filasPagos = pagos.map(function (p) {
-      var u = +p.unidades_pagadas || 0;
-      return '<tr>' +
-        '<td>' + fmtFecha(p.fecha_pago) + '</td>' +
-        '<td class="ocultar-movil">' + esc(p.folio_ticket || '—') + '</td>' +
-        '<td>' + u + ' ' + (u === 1 ? 'unidad' : 'unidades') + '</td>' +
-        '<td class="ocultar-movil">' + esc(p.metodo_pago || '') + '</td>' +
-        '<td class="der"><b>' + dinero(p.monto) + '</b></td>' +
-      '</tr>';
-    }).join('');
-
-    var tablaPagos = pagos.length
-      ? '<div class="marco"><table><thead><tr><th>Fecha</th><th class="ocultar-movil">Folio</th><th>Unidades</th><th class="ocultar-movil">Método</th><th class="der">Monto</th></tr></thead><tbody>' + filasPagos + '</tbody></table></div>'
-      : '<div class="marco"><div class="vacio">Aún no hay pagos registrados.</div></div>';
-
     box.style.display = 'block';
     box.innerHTML =
       '<div class="ice-sit">' +
@@ -337,24 +310,7 @@
           '<p class="lbl">Mis calificaciones</p>' +
           '<div id="ice-calif"><div class="cargando">Consultando tus calificaciones en Moodle…</div></div>' +
         '</div>' +
-
-        '<div class="seccion">' +
-          '<div class="seccion-top">' +
-            '<p class="lbl">Historial de pagos</p>' +
-            '<button type="button" class="btn" id="ice-btn-pagos" aria-expanded="false" aria-controls="ice-pagos-tabla">Mostrar (' + pagos.length + ')</button>' +
-          '</div>' +
-          '<div class="pagos" id="ice-pagos-tabla" hidden>' + tablaPagos + '</div>' +
-        '</div>' +
       '</div>';
-
-    var btn = document.getElementById('ice-btn-pagos');
-    var panel = document.getElementById('ice-pagos-tabla');
-    btn.onclick = function () {
-      var abrir = panel.hidden;
-      panel.hidden = !abrir;
-      btn.setAttribute('aria-expanded', String(abrir));
-      btn.textContent = abrir ? 'Ocultar' : 'Mostrar (' + pagos.length + ')';
-    };
   }
 })();
 </script>
