@@ -132,11 +132,15 @@ class MoodleService:
 
     @staticmethod
     def crear_usuario(username, password, firstname, lastname, email=None):
-        """Crea la cuenta o, si ya existe, regresa la existente. {'success', 'moodle_user_id', 'is_new', 'error'}"""
+        """Crea la cuenta o, si ya existe, regresa la existente y asegura el rol online. {'success', 'moodle_user_id', 'is_new', 'error'}"""
         username = username.lower().strip()
         existente = MoodleService.buscar_usuario(username)
         if existente:
-            return {"success": True, "moodle_user_id": existente["id"], "username": username, "is_new": False}
+            ok_rol, err_rol = MoodleService.asignar_rol_online(existente["id"])
+            res = {"success": True, "moodle_user_id": existente["id"], "username": username, "is_new": False}
+            if not ok_rol:
+                res["aviso_rol"] = err_rol
+            return res
 
         correo = (email or "").strip().lower() or f"{username}@btinteramericano.edu.mx"
         ok, datos = MoodleService._call("core_user_create_users", {
@@ -149,8 +153,11 @@ class MoodleService:
             "users[0][lang]": "es_mx",
         })
         if ok and isinstance(datos, list) and datos and "id" in datos[0]:
-            MoodleService.asignar_rol_online(datos[0]["id"])
-            return {"success": True, "moodle_user_id": datos[0]["id"], "username": username, "is_new": True}
+            ok_rol, err_rol = MoodleService.asignar_rol_online(datos[0]["id"])
+            res = {"success": True, "moodle_user_id": datos[0]["id"], "username": username, "is_new": True}
+            if not ok_rol:
+                res["aviso_rol"] = err_rol
+            return res
         return {"success": False, "moodle_user_id": None, "username": username, "error": datos if not ok else "Moodle no regresó el ID del usuario."}
 
     @staticmethod
@@ -158,9 +165,13 @@ class MoodleService:
         rol = (os.getenv("MOODLE_ROLE_ONLINE_ID") or "").strip()
         if not rol.isdigit():
             return True, None
-        return MoodleService._call("core_role_assign_roles", {
+        ok, datos = MoodleService._call("core_role_assign_roles", {
             "assignments[0][roleid]": int(rol), "assignments[0][userid]": moodle_user_id, "assignments[0][contextid]": 1,
         })
+        if not ok:
+            log.warning("Moodle: no se pudo asignar rol online %s al usuario %s: %s", rol, moodle_user_id, datos)
+            return False, datos
+        return True, None
 
     @staticmethod
     def suspender_usuario(moodle_user_id, suspender=True):
