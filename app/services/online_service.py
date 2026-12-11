@@ -697,6 +697,89 @@ class OnlineService:
             cur.close()
             con.close()
 
+    @staticmethod
+    def mi_situacion_moodle(moodle_user_id=None, username=None):
+        """Resumen para la tarjeta 'Mi situación actual' en Moodle (en unidades, sin semanas)."""
+        uid = str(moodle_user_id or "").strip()
+        uname = str(username or "").strip().lower()
+        if not uid.isdigit() and not uname:
+            raise OnlineError("Indica moodle_user_id o username.", 400)
+
+        con = get_connection()
+        cur = con.cursor()
+        try:
+            if uid.isdigit():
+                cur.execute("SELECT idAlumno FROM tb_alumnos WHERE moodle_user_id = %s AND modalidad_estudio = 'ONLINE' LIMIT 1", (int(uid),))
+            else:
+                cur.execute("SELECT idAlumno FROM tb_alumnos WHERE LOWER(moodle_username) = %s AND modalidad_estudio = 'ONLINE' LIMIT 1", (uname,))
+            row = cur.fetchone()
+            if not row:
+                raise OnlineError("Alumno online no encontrado.", 404)
+
+            id_alumno = row["idAlumno"]
+            al = _alumno(cur, id_alumno)
+            ctx = _Contexto(cur)
+            grupo, plan, problema = ctx.calendario(al)
+            cur.execute("SELECT COUNT(*) AS n FROM tb_alumno_semanas_online WHERE id_alumno = %s", (id_alumno,))
+            pagadas = int(cur.fetchone()["n"])
+            est = calcular_estado(al, grupo, plan, pagadas, problema)
+
+            ubic = est.get("ubicacion") or est.get("ubicacion_pagada")
+            materias_activas = []
+            moodle_base = (os.getenv("MOODLE_URL") or "https://moodle.btinteramericano.com").strip().rstrip("/")
+            if ubic and plan and plan.get("bloques"):
+                bloque_obj = next(
+                    (b for b in plan["bloques"] if int(b["trimestre"]) == int(ubic["trimestre"]) and int(b["bloque"]) == int(ubic["bloque"])),
+                    None,
+                )
+                if bloque_obj:
+                    for c in sorted(bloque_obj.get("cursos") or [], key=lambda x: int(x.get("orden") or 0)):
+                        cid = c.get("moodle_course_id")
+                        materias_activas.append({
+                            "nombre": c["nombre"],
+                            "moodle_course_id": cid,
+                            "url": f"{moodle_base}/course/view.php?id={cid}" if cid else None,
+                        })
+
+            atraso = int(est.get("atraso") or 0)
+            texto_colegiatura = "Al corriente" if atraso == 0 else f"Atrasado: {atraso} {'unidad' if atraso == 1 else 'unidades'}"
+
+            cur.execute("""
+                SELECT fecha_pago, folio_ticket, semanas_pagadas AS unidades_pagadas, monto, metodo_pago
+                FROM tb_alumno_pagos
+                WHERE id_alumno = %s AND metodo_pago <> 'MIGRACION'
+                ORDER BY created_at DESC, id DESC LIMIT 20
+            """, (id_alumno,))
+            pagos = [{
+                "fecha_pago": _iso(p["fecha_pago"]),
+                "folio_ticket": p["folio_ticket"],
+                "unidades_pagadas": int(p["unidades_pagadas"] or 0),
+                "monto": float(p["monto"]) if p["monto"] is not None else None,
+                "metodo_pago": p["metodo_pago"],
+            } for p in cur.fetchall()]
+
+            return {
+                "success": True,
+                "alumno": {"nombre": _nombre(al), "numeroControl": al["numeroControl"]},
+                "colegiatura": {
+                    "estado": texto_colegiatura,
+                    "color": est["semaforo"]["color"],
+                    "atraso_unidades": atraso,
+                    "fecha_proximo_pago": est.get("fecha_proximo_pago"),
+                },
+                "avance": ubic and {
+                    "trimestre": ubic["trimestre"],
+                    "bloque": ubic["bloque"],
+                    "unidad_actual": ubic["semana_bloque"],
+                    "total_unidades": ubic["unidades"],
+                },
+                "materias_activas": materias_activas,
+                "pagos": pagos,
+            }, 200
+        finally:
+            cur.close()
+            con.close()
+
     # -------------------------------------------------------------- pagos
 
     @staticmethod

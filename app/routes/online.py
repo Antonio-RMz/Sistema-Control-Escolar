@@ -66,6 +66,26 @@ def verificar_usuario_moodle():
     return _responder(OnlineService.verificar_usuario_moodle, request.args.get("username"))
 
 
+@online_bp.route("/online/moodle/mi-situacion", methods=["GET", "OPTIONS"])
+def mi_situacion_moodle():
+    """Datos para la tarjeta 'Mi situación actual' del alumno en Moodle (en unidades)."""
+    moodle_origin = "https://moodle.btinteramericano.com"
+    if request.method == "OPTIONS":
+        resp = jsonify({})
+        resp.status_code = 204
+    else:
+        resp, status = _responder(
+            OnlineService.mi_situacion_moodle,
+            request.args.get("moodle_user_id"),
+            request.args.get("username"),
+        )
+        resp.status_code = status
+    resp.headers["Access-Control-Allow-Origin"] = moodle_origin
+    resp.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    return resp
+
+
 @online_bp.route("/online/alumnos/<int:id_alumno>/migrar", methods=["POST"])
 def migrar_alumno(id_alumno):
     """Alumno que ya cursaba online antes del sistema: trimestre, bloque con el que empezó y unidades ya pagadas."""
