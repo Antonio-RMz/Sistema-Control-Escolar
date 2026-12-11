@@ -411,6 +411,22 @@ def excepcion_info(grupo, plan):
     return {"orden": {str(t): seq for t, seq in orden.items()}, "desfase": desfase}
 
 
+def _id_alumno_por_moodle(cur, moodle_user_id=None, username=None):
+    """idAlumno del alumno online dueño de la cuenta de Moodle (por id o por username)."""
+    uid = str(moodle_user_id or "").strip()
+    uname = str(username or "").strip().lower()
+    if not uid.isdigit() and not uname:
+        raise OnlineError("Indica moodle_user_id o username.", 400)
+    if uid.isdigit():
+        cur.execute("SELECT idAlumno FROM tb_alumnos WHERE moodle_user_id = %s AND modalidad_estudio = 'ONLINE' LIMIT 1", (int(uid),))
+    else:
+        cur.execute("SELECT idAlumno FROM tb_alumnos WHERE LOWER(moodle_username) = %s AND modalidad_estudio = 'ONLINE' LIMIT 1", (uname,))
+    row = cur.fetchone()
+    if not row:
+        raise OnlineError("Alumno online no encontrado.", 404)
+    return row["idAlumno"]
+
+
 def _alumno(cur, id_alumno, bloquear=False):
     cur.execute(f"""
         SELECT a.idAlumno, a.nombre, a.apPaterno, a.apMaterno, a.numeroControl, a.correoAlumno, a.celularAlumno,
@@ -700,23 +716,10 @@ class OnlineService:
     @staticmethod
     def mi_situacion_moodle(moodle_user_id=None, username=None):
         """Resumen para la tarjeta 'Mi situación actual' en Moodle (en unidades, sin semanas)."""
-        uid = str(moodle_user_id or "").strip()
-        uname = str(username or "").strip().lower()
-        if not uid.isdigit() and not uname:
-            raise OnlineError("Indica moodle_user_id o username.", 400)
-
         con = get_connection()
         cur = con.cursor()
         try:
-            if uid.isdigit():
-                cur.execute("SELECT idAlumno FROM tb_alumnos WHERE moodle_user_id = %s AND modalidad_estudio = 'ONLINE' LIMIT 1", (int(uid),))
-            else:
-                cur.execute("SELECT idAlumno FROM tb_alumnos WHERE LOWER(moodle_username) = %s AND modalidad_estudio = 'ONLINE' LIMIT 1", (uname,))
-            row = cur.fetchone()
-            if not row:
-                raise OnlineError("Alumno online no encontrado.", 404)
-
-            id_alumno = row["idAlumno"]
+            id_alumno = _id_alumno_por_moodle(cur, moodle_user_id, username)
             al = _alumno(cur, id_alumno)
             ctx = _Contexto(cur)
             grupo, plan, problema = ctx.calendario(al)
@@ -993,6 +996,44 @@ class OnlineService:
         with ThreadPoolExecutor(max_workers=6) as ex:
             cursos = list(ex.map(consultar, trabajos))
         return {"success": True, "moodle_username": al.get("moodle_username"), "cursos": cursos}, 200
+
+    @staticmethod
+    def mis_calificaciones_moodle(moodle_user_id=None, username=None):
+        """
+        Lo mismo que actividades_alumno, pero para que el alumno lo vea en Moodle: solo actividades
+        visibles de unidades abiertas, sin avisos ni errores internos de Moodle.
+        """
+        con = get_connection()
+        cur = con.cursor()
+        try:
+            id_alumno = _id_alumno_por_moodle(cur, moodle_user_id, username)
+        finally:
+            cur.close()
+            con.close()
+
+        datos, status = OnlineService.actividades_alumno(id_alumno)
+
+        def actividad(a):
+            return {k: a.get(k) for k in ("nombre", "tipo", "url", "entrega", "fecha_entrega",
+                                          "calificacion", "calificacion_max", "calificacion_txt")}
+
+        cursos = []
+        for c in datos["cursos"]:
+            cursos.append({
+                "curso": c["curso"],
+                "trimestre": c["trimestre"],
+                "bloque": c["bloque"],
+                "moodle_course_id": c["moodle_course_id"],
+                "total_unidades": c["total_unidades"],
+                "unidades_abiertas": c["unidades_abiertas"],
+                "disponible": not c["error"],
+                "unidades": [{
+                    "unidad": u["unidad"],
+                    "abierta": u["abierta"],
+                    "actividades": [actividad(a) for a in u["actividades"] if a.get("visible")] if u["abierta"] else [],
+                } for u in c["unidades"]],
+            })
+        return {"success": True, "cursos": cursos}, status
 
     # -------------------------------------------------------------- Moodle manual
 

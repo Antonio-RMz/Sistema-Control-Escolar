@@ -1,4 +1,9 @@
 """Endpoints de la modalidad online BGNE (78 semanas según las fechas del grupo, cola FIFO de pagos y Moodle)."""
+import hashlib
+import hmac
+import os
+import time
+
 from flask import Blueprint, jsonify, request
 
 from app.services.online_service import OnlineError, OnlineService
@@ -66,24 +71,60 @@ def verificar_usuario_moodle():
     return _responder(OnlineService.verificar_usuario_moodle, request.args.get("username"))
 
 
-@online_bp.route("/online/moodle/mi-situacion", methods=["GET", "OPTIONS"])
-def mi_situacion_moodle():
-    """Datos para la tarjeta 'Mi situación actual' del alumno en Moodle (en unidades)."""
-    moodle_origin = "https://moodle.btinteramericano.com"
+_FIRMA_VIGENCIA_MAX = 3600  # segundos: no se aceptan firmas con caducidad más lejana
+
+
+def _uid_firmado():
+    """
+    moodle_user_id solo si viene firmado por Moodle (local_icefirma): HMAC-SHA256 de "uid.exp" con
+    MOODLE_WIDGET_SECRET. Así nadie puede ver los datos de otro alumno cambiando el id en la URL.
+    Regresa (uid, None) o (None, (mensaje, status)).
+    """
+    secreto = (os.getenv("MOODLE_WIDGET_SECRET") or "").strip()
+    if not secreto:
+        return None, ("La verificación de Moodle no está configurada.", 503)
+    uid = (request.args.get("moodle_user_id") or "").strip()
+    exp = (request.args.get("exp") or "").strip()
+    firma = (request.args.get("firma") or "").strip().lower()
+    if not (uid.isdigit() and exp.isdigit() and firma):
+        return None, ("Solicitud sin firma de Moodle.", 401)
+    ahora = int(time.time())
+    if not ahora < int(exp) <= ahora + _FIRMA_VIGENCIA_MAX:
+        return None, ("La sesión expiró; recarga la página.", 401)
+    esperada = hmac.new(secreto.encode(), f"{uid}.{exp}".encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(esperada, firma):
+        return None, ("Firma de Moodle inválida.", 401)
+    return uid, None
+
+
+def _responder_moodle(fn):
+    """Respuesta para los widgets del alumno dentro de Moodle (CORS solo para el dominio de Moodle)."""
     if request.method == "OPTIONS":
         resp = jsonify({})
         resp.status_code = 204
     else:
-        resp, status = _responder(
-            OnlineService.mi_situacion_moodle,
-            request.args.get("moodle_user_id"),
-            request.args.get("username"),
-        )
+        uid, error = _uid_firmado()
+        if error:
+            resp, status = jsonify({"success": False, "message": error[0]}), error[1]
+        else:
+            resp, status = _responder(fn, uid)
         resp.status_code = status
-    resp.headers["Access-Control-Allow-Origin"] = moodle_origin
+    resp.headers["Access-Control-Allow-Origin"] = "https://moodle.btinteramericano.com"
     resp.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
     resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
     return resp
+
+
+@online_bp.route("/online/moodle/mi-situacion", methods=["GET", "OPTIONS"])
+def mi_situacion_moodle():
+    """Datos para la tarjeta 'Mi situación actual' del alumno en Moodle (en unidades)."""
+    return _responder_moodle(OnlineService.mi_situacion_moodle)
+
+
+@online_bp.route("/online/moodle/mis-calificaciones", methods=["GET", "OPTIONS"])
+def mis_calificaciones_moodle():
+    """Por materia y unidad: actividades, entrega y calificación del alumno, para mostrarlas en Moodle."""
+    return _responder_moodle(OnlineService.mis_calificaciones_moodle)
 
 
 @online_bp.route("/online/alumnos/<int:id_alumno>/migrar", methods=["POST"])

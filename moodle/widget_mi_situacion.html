@@ -1,0 +1,360 @@
+<script>
+(function () {
+  var box = document.getElementById('ice-situacion-body');
+  if (!box) return;
+
+  // El historial ahora va dentro de la tarjeta; el modal anterior ya no se usa.
+  var modalViejo = document.getElementById('ice-pagos-modal');
+  if (modalViejo) modalViejo.style.display = 'none';
+
+  // ---------- estilos (se inyectan una sola vez, todo bajo .ice-sit) ----------
+  if (!document.getElementById('ice-sit-css')) {
+    var css = document.createElement('style');
+    css.id = 'ice-sit-css';
+    css.textContent = [
+      '.ice-sit{--ink:#1f2937;--muted:#6b7280;--line:#e5e7eb;--soft:#f9fafb;--accent:#1d4ed8;color:var(--ink);font-variant-numeric:tabular-nums;width:100%}',
+      '.ice-sit *{box-sizing:border-box}',
+      '.ice-sit .lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}',
+
+      /* resumen: tres celdas separadas por líneas */
+      '.ice-sit .resumen{display:grid;grid-template-columns:1fr 1.4fr 1fr;border:1px solid var(--line);border-radius:8px}',
+      '.ice-sit .celda{padding:14px 18px;border-left:1px solid var(--line)}',
+      '.ice-sit .celda:first-child{border-left:0}',
+      '.ice-sit .valor{font-size:18px;font-weight:700;line-height:1.25;margin:0}',
+      '.ice-sit .valor small{font-size:13px;font-weight:400;color:var(--muted)}',
+      '.ice-sit .nota{font-size:12px;color:var(--muted);margin:4px 0 0}',
+      '.ice-sit .estado{display:inline-flex;align-items:center;gap:8px}',
+      '.ice-sit .punto{width:8px;height:8px;border-radius:50%;flex:none}',
+
+      /* avance por unidades */
+      '.ice-sit .unidades{display:flex;gap:4px;margin-top:10px}',
+      '.ice-sit .unidades span{flex:1;height:6px;border-radius:2px;background:var(--line)}',
+      '.ice-sit .unidades .hecha{background:#93c5fd}',
+      '.ice-sit .unidades .actual{background:var(--accent)}',
+
+      /* tablas */
+      '.ice-sit .seccion{margin-top:20px}',
+      '.ice-sit .seccion-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}',
+      '.ice-sit table{width:100%;border-collapse:collapse;font-size:14px}',
+      '.ice-sit th{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--soft)}',
+      '.ice-sit td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}',
+      '.ice-sit tbody tr:last-child td{border-bottom:0}',
+      '.ice-sit tbody tr:hover td{background:var(--soft)}',
+      '.ice-sit .marco{border:1px solid var(--line);border-radius:8px;overflow:hidden}',
+      '.ice-sit .num{width:44px;color:var(--muted)}',
+      '.ice-sit .der{text-align:right}',
+      '.ice-sit .materia{font-weight:600}',
+      '.ice-sit a.ir{color:var(--accent);font-weight:600;text-decoration:none;white-space:nowrap}',
+      '.ice-sit a.ir:hover{text-decoration:underline}',
+      '.ice-sit .vacio{padding:14px 12px;color:var(--muted);font-size:14px}',
+
+      '.ice-sit .btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer}',
+      '.ice-sit .btn:hover{border-color:#cbd5e1;background:var(--soft)}',
+      '.ice-sit .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}',
+      '.ice-sit .pagos{margin-top:10px}',
+
+      /* calificaciones */
+      '.ice-sit details.curso{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:10px}',
+      '.ice-sit details.curso>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px 14px;background:var(--soft)}',
+      '.ice-sit details.curso>summary::-webkit-details-marker{display:none}',
+      '.ice-sit details.curso>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}',
+      '.ice-sit details.curso[open]>summary{border-bottom:1px solid var(--line)}',
+      '.ice-sit .flecha{width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);transition:transform .15s ease-out;flex:none}',
+      '.ice-sit details.curso[open] .flecha{transform:rotate(45deg)}',
+      '.ice-sit .curso-nombre{font-weight:700;font-size:14px;flex:1;min-width:0}',
+      '.ice-sit .curso-nombre small{display:block;font-weight:400;font-size:12px;color:var(--muted);margin-top:2px}',
+      '.ice-sit .curso-datos{font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}',
+      '.ice-sit .curso-datos b{color:var(--ink)}',
+      '.ice-sit .rojo{color:#b91c1c}',
+      '.ice-sit .curso-datos b.rojo{color:#b91c1c}',
+      '.ice-sit td.unidad{width:90px;font-weight:600;color:var(--muted);white-space:nowrap;vertical-align:top}',
+      '.ice-sit a.act{color:var(--ink);text-decoration:underline;text-decoration-color:#cbd5e1;text-underline-offset:3px}',
+      '.ice-sit a.act:hover{text-decoration-color:var(--ink)}',
+      '.ice-sit .tipo{font-size:12px;color:var(--muted);margin-left:6px}',
+      '.ice-sit .est{display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}',
+      '.ice-sit .cal{text-align:right;white-space:nowrap;width:110px}',
+      '.ice-sit .cal b{font-size:15px}',
+      '.ice-sit .cal span{color:var(--muted);font-size:12px}',
+      '.ice-sit .cerrada td{color:var(--muted);font-size:13px}',
+      '.ice-sit .cargando{padding:14px 12px;color:var(--muted);font-size:14px;border:1px solid var(--line);border-radius:8px}',
+      '@media (max-width:720px){.ice-sit .curso-datos{display:none}.ice-sit td.unidad{width:64px}}',
+
+      '@media (max-width:720px){',
+      '  .ice-sit .resumen{grid-template-columns:1fr}',
+      '  .ice-sit .celda{border-left:0;border-top:1px solid var(--line)}',
+      '  .ice-sit .celda:first-child{border-top:0}',
+      '  .ice-sit .ocultar-movil{display:none}',
+      '}'
+    ].join('\n');
+    document.head.appendChild(css);
+  }
+
+  // ---------- utilidades ----------
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  var MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  var DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+
+  function partes(iso) {
+    var p = String(iso || '').slice(0, 10).split('-');
+    return p.length === 3 ? { a: +p[0], m: +p[1], d: +p[2] } : null;
+  }
+  function fmtFecha(iso) {
+    var p = partes(iso);
+    return p ? p.d + ' ' + MESES[p.m - 1] + ' ' + p.a : esc(iso || '');
+  }
+  function diaSemana(iso) {
+    var p = partes(iso);
+    return p ? DIAS[new Date(p.a, p.m - 1, p.d).getDay()] : '';
+  }
+  function dinero(n) {
+    if (n == null) return '';
+    try { return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n); }
+    catch (e) { return '$' + Number(n).toFixed(2); }
+  }
+  // "INFORMATICA I" -> "Informatica I", respetando números romanos y conectores
+  function nombreMateria(s) {
+    var menores = { de: 1, del: 1, la: 1, las: 1, el: 1, los: 1, y: 1, a: 1, en: 1 };
+    return String(s || '').toLowerCase().replace(/[^\s/]+/g, function (w, i) {
+      if (/^(i|ii|iii|iv|v|vi)\.?$/.test(w)) return w.toUpperCase();
+      if (i > 0 && menores[w]) return w;
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    });
+  }
+
+  var COLORES = { VERDE: '#15803d', AMARILLO: '#b45309', NARANJA: '#c2410c', ROJO: '#b91c1c' };
+
+  // ---------- datos ----------
+  var URL_API = 'https://coordinacion.btinteramericano.com/moodle/mi-situacion';
+  var URL_CALIF = 'https://coordinacion.btinteramericano.com/moodle/mis-calificaciones';
+  // Moodle (plugin local_icefirma) firma el id del alumno con sesión iniciada; la API solo responde con esa firma.
+  var raiz = (window.M && M.cfg && M.cfg.wwwroot) || '';
+  var URL_FIRMA = raiz + '/local/icefirma/firma.php';
+
+  box.textContent = 'Cargando tu información…';
+
+  function obtenerJson(url) {
+    return fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.json(); });
+  }
+
+  obtenerJson(URL_FIRMA)
+    .then(function (f) {
+      if (!f || !f.success) throw new Error('sin firma');
+      var qs = '?moodle_user_id=' + encodeURIComponent(f.uid) +
+               '&exp=' + encodeURIComponent(f.exp) +
+               '&firma=' + encodeURIComponent(f.firma);
+
+      // Las calificaciones se consultan a Moodle en el momento y tardan más: se piden al mismo tiempo
+      // y se pintan cuando lleguen, sin detener el resumen.
+      var califPromesa = obtenerJson(URL_CALIF + qs).catch(function () { return null; });
+
+      return obtenerJson(URL_API + qs).then(function (d) { return { d: d, califPromesa: califPromesa }; });
+    })
+    .then(function (res) {
+      var d = res.d;
+      if (!d || !d.success) {
+        box.textContent = (d && d.message) || 'Sin información disponible.';
+        return;
+      }
+      pintar(d);
+      res.califPromesa.then(pintarCalificaciones);
+    })
+    .catch(function () {
+      box.textContent = 'No se pudo cargar tu información en este momento.';
+    });
+
+  // ---------- calificaciones ----------
+  function pct(a) {
+    return a.calificacion != null && a.calificacion_max ? (a.calificacion / a.calificacion_max) * 100 : null;
+  }
+  function numero(n) {
+    return Number(n).toFixed(2).replace(/\.00$/, '');
+  }
+  function estadoActividad(a) {
+    var p = pct(a);
+    if (p != null) return p < 60 ? ['#b91c1c', 'Menor a 60'] : ['#15803d', 'Calificada'];
+    if (a.entrega === 'ENTREGADA') return ['#1d4ed8', 'Entregada, por calificar'];
+    if (a.entrega === 'BORRADOR') return ['#b45309', 'Borrador sin enviar'];
+    return ['#9ca3af', 'Pendiente'];
+  }
+
+  function pintarCalificaciones(d) {
+    var cont = document.getElementById('ice-calif');
+    if (!cont) return;
+    if (!d || !d.success) {
+      cont.innerHTML = '<div class="cargando">' + esc((d && d.message) || 'No se pudieron consultar tus calificaciones en este momento.') + '</div>';
+      return;
+    }
+    var cursos = d.cursos || [];
+    if (!cursos.length) {
+      cont.innerHTML = '<div class="cargando">Todavía no tienes materias con unidades abiertas.</div>';
+      return;
+    }
+
+    // Se abren por defecto las materias del bloque más reciente
+    var ultimo = cursos[cursos.length - 1];
+
+    cont.innerHTML = cursos.map(function (c) {
+      var acts = [];
+      (c.unidades || []).forEach(function (u) { acts = acts.concat(u.actividades || []); });
+      var calificadas = acts.filter(function (a) { return pct(a) != null; });
+      var entregadas = acts.filter(function (a) { return pct(a) != null || a.entrega === 'ENTREGADA'; }).length;
+      var bajas = calificadas.filter(function (a) { return pct(a) < 60; }).length;
+
+      var cuerpo;
+      if (!c.disponible) {
+        cuerpo = '<div class="vacio">No se pudo consultar esta materia en Moodle. Intenta más tarde.</div>';
+      } else {
+        var filas = (c.unidades || []).map(function (u) {
+          if (!u.abierta) {
+            return '<tr class="cerrada"><td class="unidad">Unidad ' + u.unidad + '</td><td colspan="3">Se habilita al pagar esta unidad.</td></tr>';
+          }
+          if (!u.actividades.length) {
+            return '<tr class="cerrada"><td class="unidad">Unidad ' + u.unidad + '</td><td colspan="3">Sin actividades calificables en esta unidad.</td></tr>';
+          }
+          return u.actividades.map(function (a, i) {
+            var e = estadoActividad(a);
+            var p = pct(a);
+            return '<tr>' +
+              (i === 0 ? '<td class="unidad" rowspan="' + u.actividades.length + '">Unidad ' + u.unidad + '</td>' : '') +
+              '<td>' + (a.url ? '<a class="act" href="' + esc(a.url) + '">' + esc(a.nombre) + '</a>' : esc(a.nombre)) +
+                (a.tipo ? '<span class="tipo">' + esc(a.tipo) + '</span>' : '') + '</td>' +
+              '<td class="ocultar-movil"><span class="est"><span class="punto" style="background:' + e[0] + '"></span>' + e[1] + '</span></td>' +
+              '<td class="cal">' + (p != null
+                ? '<b' + (p < 60 ? ' class="rojo"' : '') + '>' + numero(a.calificacion) + '</b> <span>/ ' + numero(a.calificacion_max) + '</span>'
+                : '<span>—</span>') + '</td>' +
+            '</tr>';
+          }).join('');
+        }).join('');
+        cuerpo = '<table><thead><tr><th>Unidad</th><th>Actividad</th><th class="ocultar-movil">Estado</th><th class="cal">Calificación</th></tr></thead><tbody>' + filas + '</tbody></table>';
+      }
+
+      var esActual = c.trimestre === ultimo.trimestre && c.bloque === ultimo.bloque;
+      return '<details class="curso"' + (esActual ? ' open' : '') + '>' +
+        '<summary>' +
+          '<span class="flecha" aria-hidden="true"></span>' +
+          '<span class="curso-nombre">' + esc(nombreMateria(c.curso)) +
+            '<small>Trimestre ' + esc(c.trimestre) + ', bloque ' + esc(c.bloque) + ' · ' + c.unidades_abiertas + ' de ' + c.total_unidades + ' unidades abiertas</small></span>' +
+          '<span class="curso-datos">' +
+            '<b>' + entregadas + '</b> de ' + acts.length + ' entregadas' +
+            (bajas ? ' · <b class="rojo">' + bajas + ' menor' + (bajas === 1 ? '' : 'es') + ' a 60</b>' : '') +
+          '</span>' +
+        '</summary>' +
+        cuerpo +
+      '</details>';
+    }).join('');
+  }
+
+  // ---------- vista ----------
+  function pintar(d) {
+    var col = d.colegiatura || {};
+    var av = d.avance || {};
+    var mats = d.materias_activas || [];
+    var pagos = d.pagos || [];
+    var color = COLORES[col.color] || COLORES.VERDE;
+
+    // Colegiatura
+    var atraso = +col.atraso_unidades || 0;
+    var celdaColegiatura =
+      '<div class="celda">' +
+        '<p class="lbl">Colegiatura</p>' +
+        '<p class="valor estado" style="color:' + color + '"><span class="punto" style="background:' + color + '"></span>' + esc(col.estado || 'Al corriente') + '</p>' +
+        '<p class="nota">' + (atraso ? 'Regulariza tu pago para no perder acceso.' : 'Sin unidades pendientes de pago.') + '</p>' +
+      '</div>';
+
+    // Avance
+    var celdaAvance;
+    if (av.unidad_actual && av.total_unidades) {
+      var seg = '';
+      for (var i = 1; i <= av.total_unidades; i++) {
+        seg += '<span class="' + (i < av.unidad_actual ? 'hecha' : i === +av.unidad_actual ? 'actual' : '') + '" title="Unidad ' + i + '"></span>';
+      }
+      celdaAvance =
+        '<div class="celda">' +
+          '<p class="lbl">Avance · Trimestre ' + esc(av.trimestre) + ', bloque ' + esc(av.bloque) + '</p>' +
+          '<p class="valor">Unidad ' + esc(av.unidad_actual) + ' <small>de ' + esc(av.total_unidades) + '</small></p>' +
+          '<div class="unidades" aria-hidden="true">' + seg + '</div>' +
+        '</div>';
+    } else {
+      celdaAvance =
+        '<div class="celda"><p class="lbl">Avance</p><p class="valor">Pendiente de inicio</p>' +
+        '<p class="nota">Tu bloque aún no ha comenzado.</p></div>';
+    }
+
+    // Próximo pago
+    var celdaPago =
+      '<div class="celda">' +
+        '<p class="lbl">Próximo pago</p>' +
+        (col.fecha_proximo_pago
+          ? '<p class="valor">' + fmtFecha(col.fecha_proximo_pago) + '</p><p class="nota">' + esc(diaSemana(col.fecha_proximo_pago)) + '</p>'
+          : '<p class="valor">—</p><p class="nota">Sin fecha programada.</p>') +
+      '</div>';
+
+    // Materias
+    var filasMaterias = mats.map(function (m, idx) {
+      return '<tr>' +
+        '<td class="num">' + (idx < 9 ? '0' : '') + (idx + 1) + '</td>' +
+        '<td class="materia" title="' + esc(m.nombre) + '">' + esc(nombreMateria(m.nombre)) + '</td>' +
+        '<td class="der">' + (m.url ? '<a class="ir" href="' + esc(m.url) + '">Entrar al curso</a>' : '<span class="nota">Sin curso</span>') + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var tablaMaterias = mats.length
+      ? '<div class="marco"><table><thead><tr><th class="num">#</th><th>Materia</th><th class="der">Acceso</th></tr></thead><tbody>' + filasMaterias + '</tbody></table></div>'
+      : '<div class="marco"><div class="vacio">No tienes materias activas en este momento.</div></div>';
+
+    // Pagos
+    var filasPagos = pagos.map(function (p) {
+      var u = +p.unidades_pagadas || 0;
+      return '<tr>' +
+        '<td>' + fmtFecha(p.fecha_pago) + '</td>' +
+        '<td class="ocultar-movil">' + esc(p.folio_ticket || '—') + '</td>' +
+        '<td>' + u + ' ' + (u === 1 ? 'unidad' : 'unidades') + '</td>' +
+        '<td class="ocultar-movil">' + esc(p.metodo_pago || '') + '</td>' +
+        '<td class="der"><b>' + dinero(p.monto) + '</b></td>' +
+      '</tr>';
+    }).join('');
+
+    var tablaPagos = pagos.length
+      ? '<div class="marco"><table><thead><tr><th>Fecha</th><th class="ocultar-movil">Folio</th><th>Unidades</th><th class="ocultar-movil">Método</th><th class="der">Monto</th></tr></thead><tbody>' + filasPagos + '</tbody></table></div>'
+      : '<div class="marco"><div class="vacio">Aún no hay pagos registrados.</div></div>';
+
+    box.style.display = 'block';
+    box.innerHTML =
+      '<div class="ice-sit">' +
+        '<div class="resumen">' + celdaColegiatura + celdaAvance + celdaPago + '</div>' +
+
+        '<div class="seccion">' +
+          '<p class="lbl">Materias en curso</p>' +
+          tablaMaterias +
+        '</div>' +
+
+        '<div class="seccion">' +
+          '<p class="lbl">Mis calificaciones</p>' +
+          '<div id="ice-calif"><div class="cargando">Consultando tus calificaciones en Moodle…</div></div>' +
+        '</div>' +
+
+        '<div class="seccion">' +
+          '<div class="seccion-top">' +
+            '<p class="lbl">Historial de pagos</p>' +
+            '<button type="button" class="btn" id="ice-btn-pagos" aria-expanded="false" aria-controls="ice-pagos-tabla">Mostrar (' + pagos.length + ')</button>' +
+          '</div>' +
+          '<div class="pagos" id="ice-pagos-tabla" hidden>' + tablaPagos + '</div>' +
+        '</div>' +
+      '</div>';
+
+    var btn = document.getElementById('ice-btn-pagos');
+    var panel = document.getElementById('ice-pagos-tabla');
+    btn.onclick = function () {
+      var abrir = panel.hidden;
+      panel.hidden = !abrir;
+      btn.setAttribute('aria-expanded', String(abrir));
+      btn.textContent = abrir ? 'Ocultar' : 'Mostrar (' + pagos.length + ')';
+    };
+  }
+})();
+</script>
