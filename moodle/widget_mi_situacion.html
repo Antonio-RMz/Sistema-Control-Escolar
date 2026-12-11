@@ -179,7 +179,7 @@
     if (p != null) return p < 60 ? ['#b91c1c', 'Menor a 60'] : ['#15803d', 'Calificada'];
     if (a.entrega === 'ENTREGADA') return ['#1d4ed8', 'Entregada, por calificar'];
     if (a.entrega === 'BORRADOR') return ['#b45309', 'Borrador sin enviar'];
-    return ['#9ca3af', 'Pendiente'];
+    return ['#9ca3af', 'Sin entregar'];
   }
 
   function pintarCalificaciones(d) {
