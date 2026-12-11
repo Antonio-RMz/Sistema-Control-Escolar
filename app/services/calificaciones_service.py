@@ -315,6 +315,28 @@ class CalificacionesService:
                     "total_asistencias": int(ar["total_sesiones"] or 0)
                 }
 
+            # BTI: semestre que el grupo cursa ahora. El kárdex solo muestra calificaciones de semestres
+            # terminados; la boleta sí usa las del semestre en curso, por eso aquí solo se marca.
+            numero_actual, grupo_finalizado = None, False
+            if not is_bgne and alumno.get("idGrupo"):
+                cursor.execute("""
+                    SELECT n.numero AS numeroNivel,
+                           (g.fechaFin IS NOT NULL AND g.fechaFin < CURRENT_DATE) AS finalizado
+                    FROM tb_grupos g
+                    JOIN tb_niveles_academicos n ON n.id = g.id_nivel_academico
+                    WHERE g.id = %s
+                """, (alumno["idGrupo"],))
+                g_actual = cursor.fetchone()
+                if g_actual and g_actual.get("numeroNivel") is not None:
+                    numero_actual = int(g_actual["numeroNivel"])
+                    grupo_finalizado = bool(g_actual.get("finalizado"))
+
+            def periodo_terminado(numero_nivel):
+                if numero_actual is None or numero_nivel is None:
+                    return True
+                n = int(numero_nivel)
+                return n < numero_actual or (n == numero_actual and grupo_finalizado)
+
             # 4. Agrupar materias y calificaciones por Nivel Académico
             kardex_periodos = []
             suma_calif_global = 0.0
@@ -381,6 +403,9 @@ class CalificacionesService:
                     "nombrePeriodo": nivel["nombreNivel"],
                     "numeroPeriodo": nivel["numeroNivel"],
                     "tipoPeriodo": nivel["tipoPeriodo"],
+                    "terminado": periodo_terminado(nivel["numeroNivel"]),
+                    "enCurso": (numero_actual is not None and not grupo_finalizado
+                                and nivel["numeroNivel"] is not None and int(nivel["numeroNivel"]) == numero_actual),
                     "materias": lista_materias_periodo,
                     "promedio": promedio_periodo,
                     "totalMaterias": len(lista_materias_periodo),
