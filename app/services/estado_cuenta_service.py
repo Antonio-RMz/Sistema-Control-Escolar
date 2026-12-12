@@ -77,30 +77,42 @@ def calcular_calendario(grupo, t_ini, f=None):
 
 class EstadoCuentaService:
 
+    _SELECT_ALUMNO = """
+        SELECT a.idAlumno, a.nombre, a.apPaterno, a.apMaterno, a.numeroControl, a.statusAlumno, a.idGrupo,
+               a.modalidad_estudio, a.trimestre_inicio_online, a.semana_inicio_online,
+               nei.numero AS numeroNivelIngreso
+        FROM tb_alumnos a
+        LEFT JOIN tb_niveles_academicos nei ON nei.id = a.id_nivel_ingreso
+    """
+
     @staticmethod
-    def calendario_por_numero_control(numero_control):
+    def calendario(id_alumno=None, numero_control=None):
+        """Calendario del alumno por idAlumno (el que eligen en el buscador) o por número de control
+        (el que trae el reporte .QRP). Muchos alumnos no tienen número de control capturado, por eso
+        el buscador usa el id."""
+        id_alumno = str(id_alumno or "").strip()
         numero_control = str(numero_control or "").strip()
-        if not numero_control:
-            raise OnlineError("Indica el número de control del alumno.", 400)
+        if id_alumno and not id_alumno.isdigit():
+            raise OnlineError("El alumno indicado no es válido.", 400)
+        if not id_alumno and not numero_control:
+            raise OnlineError("Indica el alumno o su número de control.", 400)
 
         con = get_connection()
         cur = con.cursor()
         try:
-            cur.execute("""
-                SELECT a.idAlumno, a.nombre, a.apPaterno, a.apMaterno, a.numeroControl, a.statusAlumno, a.idGrupo,
-                       a.modalidad_estudio, a.trimestre_inicio_online, a.semana_inicio_online,
-                       nei.numero AS numeroNivelIngreso
-                FROM tb_alumnos a
-                LEFT JOIN tb_niveles_academicos nei ON nei.id = a.id_nivel_ingreso
-                WHERE a.numeroControl = %s
-                LIMIT 2
-            """, (numero_control,))
-            filas = cur.fetchall()
-            if not filas:
-                raise OnlineError(f"No hay ningún alumno con el número de control {numero_control}.", 404)
-            if len(filas) > 1:
-                raise OnlineError(f"Hay más de un alumno con el número de control {numero_control}; corrígelo en Alumnos.", 409)
-            al = filas[0]
+            if id_alumno:
+                cur.execute(EstadoCuentaService._SELECT_ALUMNO + " WHERE a.idAlumno = %s", (int(id_alumno),))
+                al = cur.fetchone()
+                if not al:
+                    raise OnlineError("No se encontró al alumno elegido.", 404)
+            else:
+                cur.execute(EstadoCuentaService._SELECT_ALUMNO + " WHERE a.numeroControl = %s LIMIT 2", (numero_control,))
+                filas = cur.fetchall()
+                if not filas:
+                    raise OnlineError(f"No hay ningún alumno con el número de control {numero_control}.", 404)
+                if len(filas) > 1:
+                    raise OnlineError(f"Hay más de un alumno con el número de control {numero_control}; corrígelo en Alumnos.", 409)
+                al = filas[0]
 
             grupo = _Contexto(cur).grupo(al.get("idGrupo"))
             if not grupo:
@@ -116,7 +128,7 @@ class EstadoCuentaService:
                 "alumno": {
                     "idAlumno": al["idAlumno"],
                     "nombre": nombre,
-                    "numeroControl": al["numeroControl"],
+                    "numeroControl": al.get("numeroControl") or "",
                     "statusAlumno": al.get("statusAlumno"),
                     "modalidad": al.get("modalidad_estudio"),
                     "grupo": grupo["clave"],

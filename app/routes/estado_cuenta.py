@@ -11,7 +11,10 @@ estado_cuenta_bp = Blueprint("estado_cuenta", __name__)
 @estado_cuenta_bp.route("/estado-cuenta/calendario", methods=["GET"])
 def calendario_alumno():
     try:
-        resultado, status = EstadoCuentaService.calendario_por_numero_control(request.args.get("numero_control"))
+        resultado, status = EstadoCuentaService.calendario(
+            id_alumno=request.args.get("id_alumno"),
+            numero_control=request.args.get("numero_control"),
+        )
         return jsonify(resultado), status
     except OnlineError as e:
         return jsonify({"success": False, "message": str(e)}), e.status
