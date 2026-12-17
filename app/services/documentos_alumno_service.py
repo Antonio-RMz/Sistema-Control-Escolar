@@ -11,6 +11,7 @@ TIPOS = (
     "INE_TUTOR",
     "EQUIVALENCIA",
     "CERTIFICADO_PARCIAL",
+    "CERTIFICADO_ORIGINAL",
     "FOTOGRAFIAS",
 )
 SIN_ORIGINAL = ("FOTOGRAFIAS",)   # solo se cuenta la cantidad
