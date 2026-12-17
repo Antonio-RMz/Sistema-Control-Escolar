@@ -1,4 +1,5 @@
 from app.config.conexion import get_connection
+from app.services import documentos_alumno_service as documentos_alumno
 import pandas as pd
 import math
 import datetime
@@ -239,6 +240,13 @@ class AlumnosService:
             # Check if it is a historical record
             es_historico = observaciones and "[REGISTRO_HISTORICO]" in observaciones
 
+            documentos = None
+            if data.get("documentos") is not None:
+                try:
+                    documentos = documentos_alumno.normalizar(data["documentos"])
+                except ValueError as e:
+                    return {"error": str(e)}, 400
+
             # Validación requeridos básicos de alumno
             if not nombre:
                 return {"error": "El nombre del alumno es obligatorio."}, 400
@@ -425,6 +433,11 @@ class AlumnosService:
                 """
                 for id_curso in cursos:
                     cursor.execute(query_cursos, (id_curso, id_alumno))
+
+            if documentos:
+                aviso_docs = documentos_alumno.guardar(cursor, id_alumno, documentos, create_by, now_mexico_str)
+                if aviso_docs:
+                    advertencia = f"{advertencia} {aviso_docs}" if advertencia else aviso_docs
 
             conexion.commit()
             return {
@@ -674,6 +687,8 @@ class AlumnosService:
             """
             cursor.execute(sql, (id_alumno,))
             alumno = cursor.fetchone()
+            if alumno:
+                alumno["documentos"] = documentos_alumno.leer(cursor, id_alumno)
             return {"data": alumno}
         except Exception as e:
             return {"error": str(e)}
@@ -836,8 +851,19 @@ class AlumnosService:
             else:
                 cursor.execute("DELETE FROM tb_alumnogrupo WHERE idAlumno = %s", (id_alumno,))
 
+            # 6. Documentos entregados (solo si vienen en la petición)
+            aviso = None
+            if data.get("documentos") is not None:
+                aviso = documentos_alumno.guardar(
+                    cursor, id_alumno, documentos_alumno.normalizar(data["documentos"]),
+                    data.get("updateBy"), get_mexico_now().strftime("%Y-%m-%d %H:%M:%S"))
+
             conexion.commit()
-            return {"mensaje": "Alumno actualizado correctamente", "idAlumno": id_alumno}
+            return {
+                "mensaje": "Alumno actualizado correctamente." + (f" Aviso: {aviso}" if aviso else ""),
+                "advertencia": aviso,
+                "idAlumno": id_alumno,
+            }
         except Exception as e:
             conexion.rollback()
             return {"error": str(e)}
