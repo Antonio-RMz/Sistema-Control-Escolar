@@ -816,6 +816,63 @@ class CalificacionesService:
         }
 
     @staticmethod
+    def get_detalle_periodo(id_grupo, id_materia, periodo):
+        """Consulta (solo lectura) de lo capturado en un periodo: conceptos con su porcentaje, puntajes,
+        calificación y observaciones de cada alumno, sin importar si la captura está abierta o cerrada.
+        La usa la administración; el extraordinario y el semestral no llevan conceptos."""
+        columnas = {**CalificacionesService.COLUMNA_PERIODO, 'semestral': 'semestral', 'extraordinario': 'extraordinario'}
+        if periodo not in columnas:
+            return {"error": "El periodo de evaluación no es válido."}
+        conexion = get_connection()
+        cursor = conexion.cursor(pymysql.cursors.DictCursor)
+        try:
+            cursor.execute("SELECT id_centroTrabajo FROM tb_grupos WHERE id = %s", (id_grupo,))
+            grupo = cursor.fetchone()
+            if not grupo:
+                return {"error": "Grupo no encontrado"}
+            es_bgne = int(grupo.get('id_centroTrabajo') or 0) == 3
+            if es_bgne and periodo not in ('p1', 'extraordinario'):
+                return {"error": "El periodo de evaluación no es válido."}
+
+            conceptos, puntajes = [], {}
+            if periodo in CalificacionesService.PERIODOS_CRITERIOS and CalificacionesService.criterios_disponible(cursor):
+                crit = CalificacionesService.get_criterios_periodo(cursor, id_grupo, id_materia, periodo)
+                # `propuestos` son los del parcial anterior: en este todavía no hay conceptos
+                if not crit['propuestos']:
+                    conceptos, puntajes = crit['conceptos'], crit['puntajes']
+
+            # Nombres de columna de listas fijas
+            col = columnas[periodo]
+            col_obs = (CalificacionesService.OBS_COLUMNAS[periodo]
+                       if CalificacionesService.obs_por_periodo_disponible(cursor) else 'observaciones')
+            cursor.execute(f"""
+                SELECT a.idAlumno, a.nombre, a.apPaterno, a.apMaterno, c.tipoAcreditacion,
+                       c.{col} AS valor, c.calificacion, c.extraordinario, c.{col_obs} AS observaciones
+                FROM tb_alumnos a
+                LEFT JOIN tb_calificaciones c ON c.idAlumno = a.idAlumno AND c.idMateria = %s
+                WHERE a.idGrupo = %s AND a.statusAlumno = 'ACTIVO'
+                ORDER BY a.apPaterno ASC, a.apMaterno ASC, a.nombre ASC
+            """, (id_materia, id_grupo))
+            alumnos = []
+            for f in cursor.fetchall():
+                valor = f['valor']
+                # BGNE: en registros anteriores la ordinaria solo está en `calificacion`
+                if es_bgne and periodo == 'p1' and valor is None and f['extraordinario'] is None:
+                    valor = f['calificacion']
+                alumnos.append({
+                    'idAlumno': f['idAlumno'], 'nombre': f['nombre'],
+                    'apPaterno': f['apPaterno'], 'apMaterno': f['apMaterno'],
+                    'es_equivalencia': str(f['tipoAcreditacion'] or '').upper() == 'EQUIVALENCIA',
+                    'calificacion': float(valor) if valor is not None else None,
+                    'observaciones': f['observaciones'] or '',
+                    'puntajes': puntajes.get(str(f['idAlumno'])) or [None] * len(conceptos),
+                })
+            return {'periodo': periodo, 'conceptos': conceptos, 'alumnos': alumnos}
+        finally:
+            cursor.close()
+            conexion.close()
+
+    @staticmethod
     def _guardar_criterios(cursor, id_grupo, id_materia, id_docente, criterios, calificaciones, periodos_abiertos,
                            solo_faltantes=None, solo_conceptos=False, envio_docente=False, es_bgne=False):
         """Guarda conceptos y puntajes del parcial y pone en cada alumno de `calificaciones` el parcial calculado

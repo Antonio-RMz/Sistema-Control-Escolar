@@ -185,6 +185,18 @@ def save_calificaciones_grupo_materia(idGrupo, idMateria):
         return jsonify({"error": str(e)}), 500
 
 
+@calificaciones_bp.route("/grupos/<int:idGrupo>/calificaciones-materia/<int:idMateria>/detalle-periodo", methods=["GET"])
+def get_detalle_periodo(idGrupo, idMateria):
+    """Conceptos, puntajes y observaciones capturados en un periodo (solo lectura, para la administración)."""
+    try:
+        resultado = CalificacionesService.get_detalle_periodo(idGrupo, idMateria, request.args.get("periodo"))
+        if "error" in resultado:
+            return jsonify(resultado), 400
+        return jsonify({"success": True, "data": resultado})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @calificaciones_bp.route("/grupos/<int:idGrupo>/check-captura-permission/<int:idMateria>", methods=["GET"])
 def check_captura_permission(idGrupo, idMateria):
     try:
