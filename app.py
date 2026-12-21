@@ -25,6 +25,7 @@ from app.routes.historial_alumnos import historial_alumnos_bp
 from app.routes.online import online_bp
 from app.routes.metricas import metricas_bp
 from app.routes.estado_cuenta import estado_cuenta_bp
+from app.routes.certificados_inf import certificados_inf_bp
 from app.utils.seguridad import registrar_token_api
 import os
 
@@ -73,6 +74,7 @@ def create_app():
     app.register_blueprint(online_bp)
     app.register_blueprint(metricas_bp)
     app.register_blueprint(estado_cuenta_bp)
+    app.register_blueprint(certificados_inf_bp)
 
     # Iniciar programador de tareas diario (7:00 AM)
     from app.utils.scheduler import iniciar_scheduler
