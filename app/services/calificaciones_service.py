@@ -816,6 +816,15 @@ class CalificacionesService:
         }
 
     @staticmethod
+    def filtro_status_alumnos(grupo):
+        """Condición SQL (sobre el alias `a`) de qué alumnos del grupo entran a la captura.
+        Grupo activo: solo los alumnos ACTIVO. Grupo inactivo (ya terminó): todos los ligados al grupo,
+        porque al cerrar el grupo sus alumnos pasan a INACTIVO o CERTIFICADO y aún hay que capturarles."""
+        if str((grupo or {}).get('statusGrupo') or 'ACTIVO').upper() == 'ACTIVO':
+            return " AND a.statusAlumno = 'ACTIVO'"
+        return ""
+
+    @staticmethod
     def get_detalle_periodo(id_grupo, id_materia, periodo):
         """Consulta (solo lectura) de lo capturado en un periodo: conceptos con su porcentaje, puntajes,
         calificación y observaciones de cada alumno, sin importar si la captura está abierta o cerrada.
@@ -826,7 +835,7 @@ class CalificacionesService:
         conexion = get_connection()
         cursor = conexion.cursor(pymysql.cursors.DictCursor)
         try:
-            cursor.execute("SELECT id_centroTrabajo FROM tb_grupos WHERE id = %s", (id_grupo,))
+            cursor.execute("SELECT id_centroTrabajo, statusGrupo FROM tb_grupos WHERE id = %s", (id_grupo,))
             grupo = cursor.fetchone()
             if not grupo:
                 return {"error": "Grupo no encontrado"}
@@ -846,11 +855,11 @@ class CalificacionesService:
             col_obs = (CalificacionesService.OBS_COLUMNAS[periodo]
                        if CalificacionesService.obs_por_periodo_disponible(cursor) else 'observaciones')
             cursor.execute(f"""
-                SELECT a.idAlumno, a.nombre, a.apPaterno, a.apMaterno, c.tipoAcreditacion,
+                SELECT a.idAlumno, a.nombre, a.apPaterno, a.apMaterno, a.statusAlumno, c.tipoAcreditacion,
                        c.{col} AS valor, c.calificacion, c.extraordinario, c.{col_obs} AS observaciones
                 FROM tb_alumnos a
                 LEFT JOIN tb_calificaciones c ON c.idAlumno = a.idAlumno AND c.idMateria = %s
-                WHERE a.idGrupo = %s AND a.statusAlumno = 'ACTIVO'
+                WHERE a.idGrupo = %s{CalificacionesService.filtro_status_alumnos(grupo)}
                 ORDER BY a.apPaterno ASC, a.apMaterno ASC, a.nombre ASC
             """, (id_materia, id_grupo))
             alumnos = []
@@ -862,6 +871,7 @@ class CalificacionesService:
                 alumnos.append({
                     'idAlumno': f['idAlumno'], 'nombre': f['nombre'],
                     'apPaterno': f['apPaterno'], 'apMaterno': f['apMaterno'],
+                    'statusAlumno': f['statusAlumno'],
                     'es_equivalencia': str(f['tipoAcreditacion'] or '').upper() == 'EQUIVALENCIA',
                     'calificacion': float(valor) if valor is not None else None,
                     'observaciones': f['observaciones'] or '',
@@ -1515,7 +1525,7 @@ class CalificacionesService:
                     FROM tb_alumnos a
                     LEFT JOIN tb_niveles_academicos nei ON a.id_nivel_ingreso = nei.id
                     LEFT JOIN tb_calificaciones c ON c.idAlumno = a.idAlumno AND c.idMateria = %s
-                    WHERE a.idGrupo = %s AND a.statusAlumno = 'ACTIVO'
+                    WHERE a.idGrupo = %s{CalificacionesService.filtro_status_alumnos(grupo)}
                     ORDER BY a.apPaterno ASC, a.apMaterno ASC, a.nombre ASC
                 """, (id_materia, id_grupo))
                 alumnos_califs = cursor.fetchall()
