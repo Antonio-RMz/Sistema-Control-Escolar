@@ -476,7 +476,10 @@ class PermisosCapturaService:
                 WHERE m.id_nivel_academico IS NULL OR m.id_nivel_academico = g.id_nivel_academico
                 ORDER BY g.clave ASC, nombre_docente ASC
             """)
-            horarios = cursor.fetchall()
+            # Clases combinadas (GEOGRAFIA/INTRO. A CIENCIAS S.): avance por cada materia que incluyen
+            from app.services import materias_combinadas
+            horarios = materias_combinadas.desglosar(cursor, list(cursor.fetchall()),
+                                                     campo_id='id_materia', campo_nombre='nombre_materia')
             
             matriz = []
             for h in horarios:

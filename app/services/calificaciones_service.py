@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 import pymysql
 import unicodedata
 import re
+from app.services import materias_combinadas
 
 def normalize_subject_name(name):
     if not name:
@@ -83,16 +84,24 @@ def normalize_subject_name(name):
     name = " ".join(name.split())
     return name
 
-BGNE_CANONICAL_LEVELS = {
-    "MATEMATICAS I": 1, "QUIMICA I": 1, "GEOGRAFIA": 1, "INTRODUCCION C. SOCIALES I": 1, "INFORMATICA I": 1, "LECTURA Y REDACCION I": 1, "INGLES I": 1,
-    "MATEMATICAS II": 2, "QUIMICA II": 2, "BIOLOGIA I": 2, "HISTORIA DE MEXICO I": 2, "INFORMATICA II": 2, "LECTURA Y REDACCION II": 2, "INGLES II": 2,
-    "MATEMATICAS III": 3, "FISICA I": 3, "METODOLOGIA DE LA INVESTIGACION I": 3, "HISTORIA DE MEXICO II": 3, "BIOLOGIA II": 3, "LITERATURA I": 3, "INGLES III": 3,
-    "MATEMATICAS IV": 4, "FISICA II": 4, "ECOLOGIA Y MEDIO AMBIENTE": 4, "ESTRUCTURA SOCIOECONOMICA DE MEXICO": 4, "METODOLOGIA DE LA INVESTIGACION II": 4, "LITERATURA II": 4, "INGLES IV": 4,
-    "INFORMATICA III": 5, "INGLES V": 5, "CALCULO DIFERENCIAL": 5, "CONTABILIDAD I": 5, "INDIVIDUO Y SOCIEDAD": 5, "TEMAS SELECTOS DE BIOLOGIA I": 5,
-    "FILOSOFIA": 6, "INGLES VI": 6, "CALCULO INTEGRAL": 6, "TEMAS SELECTOS DE BIOLOGIA II": 6, "INFORMATICA IV": 6, "CONTABILIDAD II": 6,
-}
-
-BGNE_NORMALIZED_CANONICAL = {normalize_subject_name(k): v for k, v in BGNE_CANONICAL_LEVELS.items()}
+# Kárdex del BGNE: (trimestre, nombre impreso, otros nombres normalizados con que puede estar la materia).
+# GEOGRAFIA también se busca en la clase combinada "GEOGRAFIA/INTRO. A CIENCIAS S." (ver materias_combinadas).
+BGNE_KARDEX = [
+    (1, "MATEMATICAS I", ()), (1, "QUIMICA I", ()), (1, "GEOGRAFIA", ("GEOGRAFIA INTRO A CIENCIAS S",)),
+    (1, "INTRODUCCION A CIENCIAS SOCIALES I", ("INTRODUCCION C SOCIALES I",)), (1, "INFORMATICA I", ()),
+    (1, "LECTURA Y REDACCION I", ()), (1, "INGLES I", ()),
+    (2, "MATEMATICAS II", ()), (2, "QUIMICA II", ()), (2, "BIOLOGIA I", ()), (2, "HISTORIA DE MEXICO I", ()),
+    (2, "INFORMATICA II", ()), (2, "LECTURA Y REDACCION II", ()), (2, "INGLES II", ()),
+    (3, "MATEMATICAS III", ()), (3, "FISICA I", ()), (3, "METODOLOGIA DE LA INVESTIGACION I", ()),
+    (3, "HISTORIA DE MEXICO II", ()), (3, "BIOLOGIA II", ()), (3, "LITERATURA I", ()), (3, "INGLES III", ()),
+    (4, "MATEMATICAS IV", ()), (4, "FISICA II", ()), (4, "ECOLOGIA Y MEDIO AMBIENTE", ()),
+    (4, "ESTRUCTURA SOCIOECONOMICA DE MEXICO", ()), (4, "METODOLOGIA DE LA INVESTIGACION II", ()),
+    (4, "LITERATURA II", ()), (4, "INGLES IV", ()),
+    (5, "INFORMATICA III", ()), (5, "INGLES V", ()), (5, "CALCULO DIFERENCIAL", ()), (5, "CONTABILIDAD I", ()),
+    (5, "INDIVIDUO Y SOCIEDAD", ()), (5, "TEMAS SELECTOS DE BIOLOGIA I", ()),
+    (6, "FILOSOFIA", ()), (6, "INGLES VI", ()), (6, "CALCULO INTEGRAL", ()), (6, "TEMAS SELECTOS DE BIOLOGIA II", ()),
+    (6, "INFORMATICA IV", ()), (6, "CONTABILIDAD II", ()),
+]
 
 class CalificacionesService:
 
@@ -213,40 +222,32 @@ class CalificacionesService:
                             if e_val is None or n_val > e_val:
                                 califs_mapped[norm_name] = calif
                                 
-                # Filtrar materias a mostrar en base a canonical levels
-                materias_filtradas = []
-                for mat in todas_materias:
-                    m_id = mat["idMateria"]
-                    m_name = mat["nombreMateria"]
-                    m_level = mat["id_nivel_academico"]
-                    
-                    norm_name = normalize_subject_name(m_name)
-                    if norm_name in BGNE_NORMALIZED_CANONICAL:
-                        canonical_level = BGNE_NORMALIZED_CANONICAL[norm_name]
-                        if m_level == canonical_level:
-                            mat["id_nivel_academico"] = canonical_level
-                            materias_filtradas.append(mat)
-                        else:
-                            # Registro duplicado de materia en otro nivel - omitir del kÃ¡rdex
-                            continue
-                    else:
-                        # Materia no canÃ³nica - conservar en su nivel actual
-                        materias_filtradas.append(mat)
-                        
-                # Combinar materias y calificaciones
+                # El kárdex del BGNE lleva siempre las mismas materias, con estos nombres y en este orden
+                # (formato oficial). La calificación se busca por nombre normalizado aunque en el catálogo la
+                # materia esté abreviada; las materias fuera del formato (p. ej. ORIENTACIÓN VOCACIONAL) no salen.
+                id_nivel_por_numero = {int(n["numeroNivel"]): n["idNivel"] for n in niveles if n.get("numeroNivel") is not None}
                 materias_califs = []
-                for mat in materias_filtradas:
-                    m_id = mat["idMateria"]
-                    m_name = mat["nombreMateria"]
-                    norm_name = normalize_subject_name(m_name)
-                    calif = califs_mapped.get(norm_name)
-                    
-                    row = {
-                        "idMateria": m_id,
-                        "nombreMateria": m_name,
-                        "claveMateria": mat["claveMateria"],
-                        "id_nivel_academico": mat["id_nivel_academico"],
-                        "orden": mat.get("orden"),
+                for orden_k, (numero_k, nombre_k, alias_k) in enumerate(BGNE_KARDEX):
+                    id_nivel_k = id_nivel_por_numero.get(numero_k)
+                    if id_nivel_k is None:
+                        continue
+                    candidatos = [normalize_subject_name(nombre_k)] + list(alias_k)
+                    # Materia del catálogo (para guardar desde el kárdex): primero la del mismo nivel
+                    mat = None
+                    for cand in candidatos:
+                        opciones = [m for m in todas_materias if normalize_subject_name(m["nombreMateria"]) == cand]
+                        opciones.sort(key=lambda m: (m["id_nivel_academico"] != id_nivel_k, m["idMateria"]))
+                        if opciones:
+                            mat = opciones[0]
+                            break
+                    calif = next((califs_mapped[c] for c in candidatos if c in califs_mapped), None)
+
+                    materias_califs.append({
+                        "idMateria": mat["idMateria"] if mat else (calif["idMateria"] if calif else None),
+                        "nombreMateria": nombre_k,
+                        "claveMateria": mat["claveMateria"] if mat else None,
+                        "id_nivel_academico": id_nivel_k,
+                        "orden": orden_k,
                         "idCalificacion": calif["idCalificacion"] if calif else None,
                         "calificacion": float(calif["calificacion"]) if calif and calif["calificacion"] is not None else None,
                         "tipoAcreditacion": calif["tipoAcreditacion"] if calif else None,
@@ -262,11 +263,7 @@ class CalificacionesService:
                         "total_asistencias": calif["total_asistencias"] if calif else None,
                         # La calificación puede estar registrada bajo otra idMateria con el mismo nombre
                         "idMateriaCalificacion": calif["idMateria"] if calif else None,
-                    }
-                    materias_califs.append(row)
-                    
-                # Ordenar por nivel, orden y materia id
-                materias_califs.sort(key=lambda x: (x["id_nivel_academico"] or 99, x.get("orden") if x.get("orden") is not None else 9999, x["idMateria"]))
+                    })
                 
             else:
                 # Comportamiento original para otros planes (BTI, etc.)
@@ -1120,6 +1117,28 @@ class CalificacionesService:
         return bool((habilitado is None or habilitado) and ini and fin and ini <= hoy <= fin)
 
     @staticmethod
+    def permiso_captura(cursor, id_docente, id_grupo, id_materia):
+        """Permiso/prórroga del docente para la asignatura. Si la materia no tiene uno propio y forma parte de
+        una clase combinada (GEOGRAFIA/INTRO. A CIENCIAS S.), hereda el de la combinada, pero no su "finalizado":
+        enviar una materia de la clase no cierra la otra."""
+        if not id_docente or not id_materia:
+            return None
+        consulta = """
+            SELECT * FROM tb_docente_permisos_captura
+            WHERE id_docente = %s AND id_grupo = %s AND id_materia = %s
+        """
+        cursor.execute(consulta, (id_docente, id_grupo, id_materia))
+        propio = cursor.fetchone()
+        if propio:
+            return propio
+        for id_padre in materias_combinadas.padres(cursor, id_materia):
+            cursor.execute(consulta, (id_docente, id_grupo, id_padre))
+            heredado = cursor.fetchone()
+            if heredado:
+                return {**heredado, 'finalizado': 0}
+        return None
+
+    @staticmethod
     def check_captura_permission(id_grupo, id_materia, id_docente, rol):
         conexion = get_connection()
         cursor = conexion.cursor(pymysql.cursors.DictCursor)
@@ -1138,12 +1157,7 @@ class CalificacionesService:
 
             hoy = date.today().strftime('%Y-%m-%d')
 
-            cursor.execute("""
-                SELECT * 
-                FROM tb_docente_permisos_captura
-                WHERE id_docente = %s AND id_grupo = %s AND id_materia = %s
-            """, (id_docente, id_grupo, id_materia))
-            permiso = cursor.fetchone()
+            permiso = CalificacionesService.permiso_captura(cursor, id_docente, id_grupo, id_materia)
 
             # BTI bloquea por periodo enviado (tb_docente_envios_captura), no la asignatura completa:
             # el marcador "finalizado" de envíos anteriores al cambio no aplica en BTI.
@@ -1162,12 +1176,13 @@ class CalificacionesService:
                     'reason': 'La captura de calificaciones ha sido deshabilitada para esta asignatura por administraciÃ³n.'
                 }
 
-            cursor.execute("""
+            ids_horario = [id_materia] + materias_combinadas.padres(cursor, id_materia)
+            cursor.execute(f"""
                 SELECT EXISTS(
                     SELECT 1 FROM tb_horarios
-                    WHERE id_docente = %s AND id_grupo = %s AND id_materia = %s
+                    WHERE id_docente = %s AND id_grupo = %s AND id_materia IN ({', '.join(['%s'] * len(ids_horario))})
                 ) AS exist
-            """, (id_docente, id_grupo, id_materia))
+            """, (id_docente, id_grupo, *ids_horario))
             horario_exist = cursor.fetchone()
             horario_asignado = bool(horario_exist and horario_exist.get('exist'))
 
@@ -1372,7 +1387,8 @@ class CalificacionesService:
                 WHERE h.id_grupo = %s
                 ORDER BY ordenMateria ASC
             """, (id_grupo,))
-            materias_horario_db = cursor.fetchall()
+            # Clases combinadas (GEOGRAFIA/INTRO. A CIENCIAS S.): una materia por calificación, mismo docente
+            materias_horario_db = materias_combinadas.desglosar(cursor, list(cursor.fetchall()))
 
             if is_docente and id_docente:
                 # Si es rol DOCENTE: incluir las materias asignadas a este docente en tb_horarios para este grupo
@@ -1402,7 +1418,10 @@ class CalificacionesService:
                       AND (m.estatusMateria = 'ACTIVA' OR m.estatusMateria IS NULL)
                     ORDER BY na.numero ASC, ordenMateria ASC
                 """, (id_cct_grupo,))
-                todas_materias_cct = cursor.fetchall()
+                todas_materias_cct = [
+                    {**m, 'nombreMateria': materias_combinadas.nombre_propio(m['nombreMateria']) or m['nombreMateria']}
+                    for m in cursor.fetchall()
+                ]
 
                 # Mapear las materias que ya tienen docente asignado en tb_horarios
                 mapa_horarios = {m["idMateria"]: m for m in materias_horario_db}
@@ -1491,11 +1510,8 @@ class CalificacionesService:
                 if CalificacionesService.obs_por_periodo_disponible(cursor):
                     prorroga_obs = None
                     if id_docente:
-                        cursor.execute("""
-                            SELECT * FROM tb_docente_permisos_captura
-                            WHERE id_docente = %s AND id_grupo = %s AND id_materia = %s
-                        """, (id_docente, id_grupo, id_materia))
-                        prorroga_obs = CalificacionesService.periodo_prorroga_vigente(cursor.fetchone())
+                        prorroga_obs = CalificacionesService.periodo_prorroga_vigente(
+                            CalificacionesService.permiso_captura(cursor, id_docente, id_grupo, id_materia))
                     periodo_obs = CalificacionesService.periodo_observaciones(cursor, id_grupo, prorroga_periodo=prorroga_obs)
                     obs_col = CalificacionesService.OBS_COLUMNAS[periodo_obs['clave']]
 
@@ -1544,12 +1560,7 @@ class CalificacionesService:
             
             permiso = None
             if id_docente and id_materia:
-                cursor.execute("""
-                    SELECT * 
-                    FROM tb_docente_permisos_captura
-                    WHERE id_docente = %s AND id_grupo = %s AND id_materia = %s
-                """, (id_docente, id_grupo, id_materia))
-                permiso = cursor.fetchone()
+                permiso = CalificacionesService.permiso_captura(cursor, id_docente, id_grupo, id_materia)
                 
             cursor.execute("""
                 SELECT p1_habilitado, p1_fecha_inicio, p1_fecha_fin,
@@ -1852,12 +1863,7 @@ class CalificacionesService:
 
                 has_prorroga = False
                 if id_docente:
-                    cursor.execute("""
-                        SELECT *
-                        FROM tb_docente_permisos_captura
-                        WHERE id_docente = %s AND id_grupo = %s AND id_materia = %s
-                    """, (id_docente, id_grupo, id_materia))
-                    perm_doc = cursor.fetchone()
+                    perm_doc = CalificacionesService.permiso_captura(cursor, id_docente, id_grupo, id_materia)
                     if perm_doc and perm_doc.get('habilitado') and not perm_doc.get('finalizado'):
                         fl = perm_doc.get('fecha_limite')
                         hoy = date.today().strftime('%Y-%m-%d')
