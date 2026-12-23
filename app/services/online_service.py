@@ -21,7 +21,6 @@ Reglas:
 import datetime
 import json
 import os
-import secrets
 from concurrent.futures import ThreadPoolExecutor
 
 from app.config.conexion import get_connection
@@ -96,10 +95,6 @@ def semaforo(atraso):
     nivel = min(3, max(0, int(atraso)))
     _, color, texto = SEMAFORO[nivel]
     return {"nivel": nivel, "color": color, "texto": texto}
-
-
-def generar_folio():
-    return f"ONL-{hoy():%Y%m%d}-{secrets.token_hex(3).upper()}"
 
 
 # ---------------------------------------------------------------------------- plan de bloques
@@ -855,7 +850,9 @@ class OnlineService:
             metodo = str(data.get("metodo_pago") or "EFECTIVO").upper()
             if metodo not in METODOS_PAGO:
                 raise OnlineError("Método de pago no válido.")
-            folio = str(data.get("folio_ticket") or "").strip()[:60] or generar_folio()
+            folio = str(data.get("folio_ticket") or "").strip()[:60]
+            if not folio:
+                raise OnlineError("Escribe el folio del ticket del pago.")
 
             pagadas = _contar_pagadas(cur, id_alumno)
             detalle = OnlineService._semanas_de_pago(al, grupo, plan, pagadas, n, fp)
