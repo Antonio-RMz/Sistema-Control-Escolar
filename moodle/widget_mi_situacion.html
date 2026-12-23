@@ -248,11 +248,16 @@
 
     // Colegiatura
     var atraso = +col.atraso_unidades || 0;
+    // Pagado por adelantado: solo cuántas unidades (se abren solas en su fecha)
+    var adelantadas = +col.adelantadas_unidades || 0;
+    var notaColegiatura = atraso ? 'Regulariza tu pago para no perder acceso.'
+      : adelantadas ? 'Tienes ' + adelantadas + (adelantadas === 1 ? ' unidad pagada' : ' unidades pagadas') + ' por adelantado.'
+      : 'Sin unidades pendientes de pago.';
     var celdaColegiatura =
       '<div class="celda">' +
         '<p class="lbl">Colegiatura</p>' +
         '<p class="valor estado" style="color:' + color + '"><span class="punto" style="background:' + color + '"></span>' + esc(col.estado || 'Al corriente') + '</p>' +
-        '<p class="nota">' + (atraso ? 'Regulariza tu pago para no perder acceso.' : 'Sin unidades pendientes de pago.') + '</p>' +
+        '<p class="nota">' + esc(notaColegiatura) + '</p>' +
       '</div>';
 
     // Avance

@@ -224,6 +224,11 @@ def inicio_semana(grupo, g):
     return grupo["fecha_inicio"] + datetime.timedelta(days=7 * (int(g) - 1))
 
 
+def fecha_cobro_semana(grupo, g, al):
+    """Día de cobro del alumno en la semana `g` del calendario: ese día se abre la unidad si la pagó por adelantado."""
+    return inicio_semana(grupo, g) + datetime.timedelta(days=offset_cobro(al))
+
+
 def semana_calendario(grupo, fecha):
     return (fecha - grupo["fecha_inicio"]).days // 7 + 1
 
@@ -353,7 +358,7 @@ def calcular_estado(al, grupo, plan, pagadas, problema=None, f=None):
     }
     if not est["configurado"]:
         est.update({"semana_calendario": None, "ubicacion": None, "ubicacion_pagada": None, "fin_trimestre": None,
-                    "semanas_vencidas": 0, "atraso": 0,
+                    "semanas_vencidas": 0, "atraso": 0, "semanas_adelantadas": 0, "proxima_liberacion": None,
                     "semaforo": semaforo(0), "siguiente_semana": None, "fecha_proximo_pago": None,
                     "aviso": problema or "Calendario no disponible"})
         return est
@@ -367,6 +372,10 @@ def calcular_estado(al, grupo, plan, pagadas, problema=None, f=None):
     siguiente = ini + pagadas if ini + pagadas <= TOTAL_SEMANAS else None
     ubic = plan["mapa"][g_hoy - 1] if 1 <= g_hoy <= TOTAL_SEMANAS else None
     ult = est["ultima_semana_pagada"]
+    # Pagadas por adelantado: su día de cobro aún no llega (se abren solas ese día)
+    g_abre = g_hoy if f >= fecha_cobro_semana(grupo, g_hoy, al) else g_hoy - 1
+    abiertas_hasta = max(min(TOTAL_SEMANAS, g_abre), ini - 1)
+    adelantadas = max(0, ult - abiertas_hasta) if ult else 0
     est.update({
         "semana_calendario": g_hoy,
         "ubicacion": posicion(ubic),
@@ -374,6 +383,8 @@ def calcular_estado(al, grupo, plan, pagadas, problema=None, f=None):
         "fin_trimestre": _iso(clase_fin_trimestre(grupo, ubic["trimestre"])) if ubic else None,
         "semanas_vencidas": vencidas,
         "atraso": atraso,
+        "semanas_adelantadas": adelantadas,
+        "proxima_liberacion": _iso(fecha_cobro_semana(grupo, abiertas_hasta + 1, al)) if adelantadas else None,
         "semaforo": semaforo(atraso),
         "siguiente_semana": siguiente,
         "fecha_proximo_pago": _iso(inicio_semana(grupo, siguiente) + datetime.timedelta(days=off)) if siguiente else None,
@@ -553,7 +564,8 @@ def habilitar_alumno(con, cur, id_alumno, ctx=None):
     habilitadas = []
     for fila in cur.fetchall():
         g = int(fila["semana_global"])
-        if inicio_semana(grupo, g) > f and not modo_prueba():
+        # Lo pagado por adelantado se abre el día de cobro del alumno en esa semana (sábado o domingo)
+        if fecha_cobro_semana(grupo, g, al) > f and not modo_prueba():
             break
         limite = fecha_limite(fila["fecha_pago"], grupo, g, al)
         cur.execute("""
@@ -677,6 +689,7 @@ class OnlineService:
                         estado = "PENDIENTE"
                     semanas.append({
                         **pos, "inicio": _iso(ini), "estado": estado,
+                        "se_abre": _iso(fecha_cobro_semana(grupo, g, al)),
                         "fecha_pago": _iso(r["fecha_pago"]) if r else None,
                         "fecha_habilitada": _iso(r["fecha_habilitada"]) if r else None,
                         "fecha_limite": _iso(r["fecha_limite"]) if r else None,
@@ -755,6 +768,8 @@ class OnlineService:
                     "estado": texto_colegiatura,
                     "color": est["semaforo"]["color"],
                     "atraso_unidades": atraso,
+                    # Solo cuántas: el alumno no ve semanas ni a qué materias llega lo adelantado
+                    "adelantadas_unidades": int(est.get("semanas_adelantadas") or 0),
                     "fecha_proximo_pago": est.get("fecha_proximo_pago"),
                 },
                 "avance": ubic and {
@@ -783,13 +798,14 @@ class OnlineService:
         detalle = []
         for g in range(desde, desde + n):
             ini_g = inicio_semana(grupo, g)
+            abre = fecha_cobro_semana(grupo, g, al)
             pos = plan["mapa"][g - 1]
-            inmediata = ini_g <= f or modo_prueba()
+            inmediata = abre <= f or modo_prueba()
             detalle.append({
                 "semana": g, "trimestre": pos["trimestre"], "bloque": pos["bloque"], "semana_bloque": pos["semana_bloque"],
                 "unidades": pos["unidades"], "cursos": pos["cursos"],
                 "inicio": _iso(ini_g),
-                "se_habilita": _iso(f) if inmediata else _iso(ini_g),
+                "se_habilita": _iso(f) if inmediata else _iso(abre),
                 "inmediata": inmediata,
                 "fecha_limite": _iso(fecha_limite(fecha_pago, grupo, g, al)),
             })
