@@ -349,13 +349,19 @@ class CalificacionesService:
                 lista_materias_periodo = []
                 for mat in mats_nivel:
                     calif_val = mat.get("calificacion")
-                    tiene_calif = calif_val is not None
-                    
-                    is_equiv = False
+
+                    # Equivalencia: registrada en la materia (captura o kárdex) o por el nivel de ingreso del alumno.
+                    # La registrada se guarda con calificación 0.0, que no es una calificación: no se muestra ni promedia.
+                    equiv_registro = str(mat.get("tipoAcreditacion") or "").upper() == "EQUIVALENCIA"
+                    equiv_ingreso = False
                     if alumno.get("equivalencia") == "SI" and alumno.get("numeroNivelIngreso") is not None:
                         if int(alumno["numeroNivelIngreso"]) > int(nivel["numeroNivel"]):
-                            is_equiv = True
-                    
+                            equiv_ingreso = True
+                    is_equiv = equiv_registro or equiv_ingreso
+                    if equiv_registro:
+                        calif_val = None
+                    tiene_calif = calif_val is not None and not is_equiv
+
                     if tiene_calif:
                         c_num = float(calif_val)
                         suma_periodo += c_num
@@ -378,8 +384,10 @@ class CalificacionesService:
                         "claveMateria": mat["claveMateria"],
                         "idCalificacion": mat["idCalificacion"],
                         "idMateriaCalificacion": mat.get("idMateriaCalificacion"),
-                        "calificacion": float(calif_val) if tiene_calif else None,
+                        "calificacion": float(calif_val) if calif_val is not None else None,
                         "es_equivalencia": is_equiv,
+                        # 'registro': se puede quitar desde el kárdex; 'ingreso': viene de los datos del alumno
+                        "equivalencia_origen": "registro" if equiv_registro else ("ingreso" if equiv_ingreso else None),
                         "tipoAcreditacion": mat.get("tipoAcreditacion") or ("EQUIVALENCIA" if is_equiv else "ORDINARIO"),
                         "observaciones": mat.get("observaciones"),
                         "fechaEvaluacion": str(mat["fechaEvaluacion"]) if mat.get("fechaEvaluacion") else None,
@@ -505,6 +513,20 @@ class CalificacionesService:
 
                 if not id_materia:
                     continue
+
+                if str(tipo_acred).upper() == "EQUIVALENCIA":
+                    # Equivalencia (alumno que viene de otra escuela): sin calificación; reemplaza a la ordinaria
+                    tipo_acred, calificacion = "EQUIVALENCIA", 0.0
+                    cursor.execute("""
+                        DELETE FROM tb_calificaciones
+                        WHERE idAlumno = %s AND idMateria = %s AND tipoAcreditacion != 'EQUIVALENCIA'
+                    """, (id_alumno, id_materia))
+                else:
+                    # Calificación numérica o vacía: la materia deja de ser equivalencia
+                    cursor.execute("""
+                        DELETE FROM tb_calificaciones
+                        WHERE idAlumno = %s AND idMateria = %s AND tipoAcreditacion = 'EQUIVALENCIA'
+                    """, (id_alumno, id_materia))
 
                 if calificacion is None or calificacion == "" or str(calificacion).strip().lower() == "null":
                     # Si la calificacion se envia vacia o null, eliminar la calificacion si existe
