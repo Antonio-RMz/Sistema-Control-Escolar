@@ -90,9 +90,21 @@ def _ticket(cur, id_ticket, bloquear=False):
     return t
 
 
+_COLUMNAS_DETALLE = {"ok": False}
+
+
+def _tiene_columnas_detalle(cur):
+    """pasos y esperado los agrega scripts/2026-12-24_tickets_pasos_esperado.sql; sin ellas todo va en descripcion."""
+    if not _COLUMNAS_DETALLE["ok"]:
+        cur.execute("SHOW COLUMNS FROM tb_tickets WHERE Field IN ('pasos', 'esperado')")
+        _COLUMNAS_DETALLE["ok"] = len(cur.fetchall()) == 2
+    return _COLUMNAS_DETALLE["ok"]
+
+
 def _fila(t):
     return {
         "id": t["id"], "folio": f"T-{t['id']:04d}", "titulo": t["titulo"], "descripcion": t.get("descripcion"),
+        "pasos": t.get("pasos"), "esperado": t.get("esperado"),
         "modulo": t["modulo"], "modulo_txt": MODULOS.get(t["modulo"], t["modulo"]), "afectado": t.get("afectado"),
         "prioridad": t["prioridad"], "estatus": t["estatus"],
         "reportado_por": t["reportado_por"], "reportado_nombre": t.get("reportado_nombre") or t["reportado_por"],
@@ -186,7 +198,9 @@ class TicketsService:
     @staticmethod
     def crear(data, usuario, nombre):
         titulo = _texto(data, "titulo", 150, True, "el título")
-        descripcion = _texto(data, "descripcion", 5000, True, "la descripción del error")
+        pasos = _texto(data, "pasos", 5000, True, "los pasos para reproducir el error")
+        esperado = _texto(data, "esperado", 5000, nombre="qué esperabas que pasara")
+        descripcion = _texto(data, "descripcion", 5000, True, "qué pasó")
         afectado = _texto(data, "afectado", 150, nombre="el grupo o alumno afectado")
         modulo = str(data.get("modulo") or "").upper()
         if modulo not in MODULOS:
@@ -202,11 +216,21 @@ class TicketsService:
         cur = con.cursor()
         try:
             ahora = _ahora()
-            cur.execute("""
-                INSERT INTO tb_tickets (titulo, descripcion, modulo, afectado, prioridad, estatus, reportado_por, reportado_nombre,
-                                        creado_en, actualizado_en)
-                VALUES (%s, %s, %s, %s, %s, 'ABIERTO', %s, %s, %s, %s)
-            """, (titulo, descripcion, modulo, afectado, prioridad, usuario, nombre, ahora, ahora))
+            if _tiene_columnas_detalle(cur):
+                cur.execute("""
+                    INSERT INTO tb_tickets (titulo, pasos, esperado, descripcion, modulo, afectado, prioridad, estatus,
+                                            reportado_por, reportado_nombre, creado_en, actualizado_en)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'ABIERTO', %s, %s, %s, %s)
+                """, (titulo, pasos, esperado, descripcion, modulo, afectado, prioridad, usuario, nombre, ahora, ahora))
+            else:
+                # Sin las columnas nuevas, los tres apartados se guardan juntos para no perder nada
+                partes = [("Pasos", pasos), ("Qué esperaba", esperado), ("Qué pasó", descripcion)]
+                junto = "\n\n".join(f"{k}:\n{v}" for k, v in partes if v)[:5000]
+                cur.execute("""
+                    INSERT INTO tb_tickets (titulo, descripcion, modulo, afectado, prioridad, estatus, reportado_por, reportado_nombre,
+                                            creado_en, actualizado_en)
+                    VALUES (%s, %s, %s, %s, %s, 'ABIERTO', %s, %s, %s, %s)
+                """, (titulo, junto, modulo, afectado, prioridad, usuario, nombre, ahora, ahora))
             id_ticket = cur.lastrowid
             _historial(cur, id_ticket, "CREADO", usuario, nombre, ahora, nuevo="ABIERTO")
             _guardar_imagenes(cur, id_ticket, imagenes, usuario, ahora)

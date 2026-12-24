@@ -15,7 +15,9 @@
 CREATE TABLE IF NOT EXISTS tb_tickets (
     id INT NOT NULL AUTO_INCREMENT,
     titulo VARCHAR(150) NOT NULL,
-    descripcion TEXT NOT NULL,
+    pasos TEXT NULL COMMENT 'Pasos para reproducir el error',
+    esperado TEXT NULL COMMENT 'Qué se esperaba que pasara',
+    descripcion TEXT NOT NULL COMMENT 'Qué pasó en realidad',
     modulo VARCHAR(30) NOT NULL,
     afectado VARCHAR(150) NULL COMMENT 'Grupo, alumno o docente afectado (texto libre)',
     prioridad VARCHAR(10) NOT NULL DEFAULT 'MEDIA',
