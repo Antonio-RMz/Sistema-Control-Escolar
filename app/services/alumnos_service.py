@@ -2,6 +2,7 @@ from app.config.conexion import get_connection
 from app.services import documentos_alumno_service as documentos_alumno
 import pandas as pd
 import math
+import re
 import datetime
 
 
@@ -30,6 +31,27 @@ class DatosAlumnoInvalidos(ValueError):
     pass
 
 
+# CURP: 4 letras, AAMMDD, sexo (H, M o X), estado, 3 consonantes, homoclave y dígito verificador
+_RX_CURP = re.compile(
+    r"^[A-Z][AEIOUX][A-Z]{2}\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])[HMX]"
+    r"(AS|BC|BS|CC|CL|CM|CS|CH|DF|DG|GT|GR|HG|JC|MC|MN|MS|NT|NL|OC|PL|QT|QR|SP|SL|SR|TC|TS|TL|VZ|YN|ZS|NE)"
+    r"[B-DF-HJ-NP-TV-Z]{3}[A-Z\d]\d$"
+)
+
+
+def fecha_desde_curp(curp):
+    """Fecha de nacimiento que trae la CURP, o None si la CURP no es válida.
+    El carácter 17 indica el siglo: dígito = 1900, letra = 2000."""
+    curp = str(curp or "").strip().upper()
+    if not _RX_CURP.match(curp):
+        return None
+    anio = (2000 if curp[16].isalpha() else 1900) + int(curp[4:6])
+    try:
+        return datetime.date(anio, int(curp[6:8]), int(curp[8:10]))
+    except ValueError:
+        return None
+
+
 def _fecha_valida(valor, nombre):
     try:
         return datetime.datetime.strptime(str(valor).strip()[:10], "%Y-%m-%d").date()
@@ -47,6 +69,12 @@ def normalizar_datos_alumno(datos):
             datos[campo] = datos[campo].strip().upper()
 
     hoy = get_mexico_now().date()
+    # La CURP manda: si viene, debe ser válida y de ella sale la fecha de nacimiento
+    if datos.get("curp"):
+        nac_curp = fecha_desde_curp(datos["curp"])
+        if not nac_curp:
+            raise DatosAlumnoInvalidos("La CURP no es válida. Revisa que tenga 18 caracteres y el formato oficial.")
+        datos["fechaNacimiento"] = nac_curp.isoformat()
     if datos.get("fechaNacimiento"):
         nac = _fecha_valida(datos["fechaNacimiento"], "la fecha de nacimiento")
         try:
