@@ -13,6 +13,63 @@ def get_mexico_now():
         return datetime.datetime.utcnow() - datetime.timedelta(hours=6)
 
 
+# Datos del alumno que se guardan siempre en mayúsculas (el correo no)
+CAMPOS_MAYUSCULAS = (
+    "nombre", "apPaterno", "apMaterno", "curp", "numeroControl", "tutor", "parentesco",
+    "calle", "colonia", "localidad", "municipio", "escuelaProcedencia", "folioCertificado", "observaciones",
+)
+EDAD_MAXIMA = 100  # años hacia atrás permitidos para la fecha de nacimiento
+OTRAS_FECHAS = {
+    "fechaRecogioCertificado": "la fecha de entrega del certificado",
+    "fecha_entrega_certificado": "la fecha de entrega de documentos",
+    "fechaEntrega": "la fecha de entrega de documentos",
+}
+
+
+class DatosAlumnoInvalidos(ValueError):
+    pass
+
+
+def _fecha_valida(valor, nombre):
+    try:
+        return datetime.datetime.strptime(str(valor).strip()[:10], "%Y-%m-%d").date()
+    except ValueError:
+        raise DatosAlumnoInvalidos(f"{nombre.capitalize()} no es una fecha válida.")
+
+
+def normalizar_datos_alumno(datos):
+    """Pasa a mayúsculas los textos del alumno y revisa que las fechas sean reales.
+    Modifica el diccionario recibido; lanza DatosAlumnoInvalidos con un mensaje para el usuario."""
+    if not isinstance(datos, dict):
+        return datos
+    for campo in CAMPOS_MAYUSCULAS:
+        if isinstance(datos.get(campo), str):
+            datos[campo] = datos[campo].strip().upper()
+
+    hoy = get_mexico_now().date()
+    if datos.get("fechaNacimiento"):
+        nac = _fecha_valida(datos["fechaNacimiento"], "la fecha de nacimiento")
+        try:
+            desde = hoy.replace(year=hoy.year - EDAD_MAXIMA)
+        except ValueError:  # 29 de febrero
+            desde = hoy.replace(year=hoy.year - EDAD_MAXIMA, day=28)
+        if nac > hoy:
+            raise DatosAlumnoInvalidos("La fecha de nacimiento no puede ser posterior a hoy.")
+        if nac < desde:
+            raise DatosAlumnoInvalidos(
+                f"La fecha de nacimiento no puede ser anterior al {desde.strftime('%d/%m/%Y')} (máximo {EDAD_MAXIMA} años)."
+            )
+        datos["fechaNacimiento"] = nac.isoformat()
+
+    for campo, nombre in OTRAS_FECHAS.items():
+        if datos.get(campo):
+            f = _fecha_valida(datos[campo], nombre)
+            if f.year < 1950 or f.year > hoy.year + 2:
+                raise DatosAlumnoInvalidos(f"{nombre.capitalize()} no es una fecha válida.")
+            datos[campo] = f.isoformat()
+    return datos
+
+
 class AlumnosService:
     @staticmethod
     def _has_moodle_columns(cursor):
@@ -184,6 +241,11 @@ class AlumnosService:
             alumno_data = data.get("alumno") if isinstance(data.get("alumno"), dict) else data
             academico_data = data.get("academico") if isinstance(data.get("academico"), dict) else data
             equiv_data = data.get("equivalencia") if isinstance(data.get("equivalencia"), dict) else {}
+            try:
+                normalizar_datos_alumno(alumno_data)
+                normalizar_datos_alumno(equiv_data)
+            except DatosAlumnoInvalidos as e:
+                return {"error": str(e)}, 400
 
             nombre = (alumno_data.get("nombre") or "").strip().upper()
             ap_paterno = (alumno_data.get("apPaterno") or "").strip().upper() or None

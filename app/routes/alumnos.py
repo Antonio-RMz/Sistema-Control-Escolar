@@ -1,5 +1,5 @@
 from flask import Blueprint, jsonify, request
-from app.services.alumnos_service import AlumnosService
+from app.services.alumnos_service import AlumnosService, DatosAlumnoInvalidos, normalizar_datos_alumno
 from app.services.grupos_service import GruposService
 
 alumnos_bp = Blueprint("alumnos", __name__)
@@ -291,6 +291,10 @@ def update_alumno(id_alumno):
     """
     try:
         data = request.json
+        try:
+            normalizar_datos_alumno(data)
+        except DatosAlumnoInvalidos as e:
+            return jsonify({"error": str(e)}), 400
         resultado = AlumnosService.update_alumno(id_alumno, data)
         return jsonify(resultado)
     except Exception as e:
