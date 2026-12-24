@@ -24,6 +24,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.config.conexion import get_connection  # noqa: E402
+from app.services import materias_combinadas  # noqa: E402
 
 SEMANAS_DEFAULT = {1: 5, 2: 4, 3: 4}
 
@@ -137,7 +138,7 @@ def sembrar_plan(cur):
             del_bloque = [m for m in materias if int(m["id_nivel_academico"]) == t and int(m["mes_bloque"]) == b]
             for orden in sorted({int(m["orden"]) for m in del_bloque}):
                 grupo = [m for m in del_bloque if int(m["orden"]) == orden]
-                nombre = " / ".join(m["nombreMateria"].strip() for m in grupo)
+                nombre = " / ".join(materias_combinadas.nombre_propio(m["nombreMateria"]) or m["nombreMateria"].strip() for m in grupo)
                 cursos = {int(m["id_curso_moodle"]) for m in grupo if m.get("id_curso_moodle") and int(m["id_curso_moodle"]) > 1}
                 course_id = cursos.pop() if len(cursos) == 1 else None
                 cur.execute("INSERT INTO tb_online_bloque_cursos (id_plan_bloque, orden, nombre, moodle_course_id) VALUES (%s, %s, %s, %s)",

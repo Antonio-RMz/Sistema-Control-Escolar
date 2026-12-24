@@ -24,6 +24,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 from app.config.conexion import get_connection
+from app.services import materias_combinadas
 from app.services.alumnos_service import get_mexico_now
 from app.services.moodle_service import MoodleService, nombre_grupo_unidad
 
@@ -123,7 +124,18 @@ def cargar_plan(cur, id_plan):
     """, ids_c)
     materias = cur.fetchall()
     for c in cursos:
-        c["materias"] = [{"id": m["id"], "nombre": (m["nombreMateria"] or "").strip()} for m in materias if m["id_bloque_curso"] == c["id"]]
+        c["materias"] = []
+        for m in materias:
+            if m["id_bloque_curso"] != c["id"]:
+                continue
+            nombre = (m["nombreMateria"] or "").strip()
+            # Clase combinada del horario (GEOGRAFIA/INTRO. A CIENCIAS S.): en el curso solo cuenta como GEOGRAFIA,
+            # porque INTRODUCCION C. SOCIALES I ya viene como su propia materia. El nombre guardado se corrige al mostrarlo.
+            propio = materias_combinadas.nombre_propio(nombre)
+            if propio:
+                c["nombre"] = (c["nombre"] or "").replace(nombre, propio)
+                nombre = propio
+            c["materias"].append({"id": m["id"], "nombre": nombre})
     for b in bloques:
         b["cursos"] = [c for c in cursos if c["id_plan_bloque"] == b["id"]]
     plan["bloques"] = bloques
