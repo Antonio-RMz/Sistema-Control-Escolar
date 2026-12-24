@@ -38,73 +38,100 @@ class NotificacionesService:
         if not col_exists:
             cursor.execute("ALTER TABLE tb_alertas_ignoradas ADD COLUMN limpiado TINYINT(1) DEFAULT 0;")
 
+    TIPOS_RESOLUBLES = ('documentos', 'equivalencias', 'grupos', 'nuevos_alumnos')
+    ACCIONES_RESOLUCION = ('resuelto', 'ignorar')
+    MAX_LOTE = 500
+
+    @staticmethod
+    def _registrar_resolucion(cursor, tipo, id_referencia, accion, subtipo, motivo, usuario):
+        """Guarda la resolucion de una alerta usando el cursor dado (sin commit)."""
+        # Obtener datos de referencia para histórico
+        nombre = None
+        cct = None
+        grupo = None
+        if tipo in ('documentos', 'equivalencias', 'nuevos_alumnos'):
+            cursor.execute("""
+                SELECT CONCAT_WS(' ', a.nombre, a.apPaterno, a.apMaterno) AS nombre,
+                       gr.clave AS grupo, ct.nombre AS cct
+                FROM tb_alumnos a
+                LEFT JOIN tb_grupos gr ON a.idGrupo = gr.id
+                LEFT JOIN tb_centrotrabajo ct ON COALESCE(gr.id_centroTrabajo, a.id_nivel_ingreso) = ct.id
+                WHERE a.idAlumno = %s
+            """, (id_referencia,))
+            row = cursor.fetchone()
+            if row:
+                nombre = row["nombre"] if isinstance(row, dict) else row[0]
+                grupo = row["grupo"] if isinstance(row, dict) else row[1]
+                cct = row["cct"] if isinstance(row, dict) else row[2]
+        elif tipo == 'grupos':
+            cursor.execute("""
+                SELECT g.clave AS grupo, ct.nombre AS cct
+                FROM tb_grupos g
+                LEFT JOIN tb_centrotrabajo ct ON g.id_centroTrabajo = ct.id
+                WHERE g.id = %s
+            """, (id_referencia,))
+            row = cursor.fetchone()
+            if row:
+                grupo = row["grupo"] if isinstance(row, dict) else row[0]
+                nombre = f"Grupo {grupo}"
+                cct = row["cct"] if isinstance(row, dict) else row[1]
+
+        # Registrar en tb_alertas_ignoradas (limpiado en 0)
+        cursor.execute("""
+            INSERT INTO tb_alertas_ignoradas 
+            (tipo, id_referencia, subtipo, accion, motivo, nombre, cct, grupo, usuario, limpiado, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, NOW())
+            ON DUPLICATE KEY UPDATE 
+                accion = VALUES(accion),
+                motivo = VALUES(motivo),
+                nombre = VALUES(nombre),
+                cct = VALUES(cct),
+                grupo = VALUES(grupo),
+                usuario = VALUES(usuario),
+                limpiado = 0,
+                created_at = NOW()
+        """, (tipo, id_referencia, subtipo, accion, motivo, nombre, cct, grupo, usuario))
+
+        # Si es resuelto y tipo es documentos, actualizar la tabla tb_alumnos
+        if accion == 'resuelto' and tipo == 'documentos':
+            if subtipo == 'boleta':
+                cursor.execute("UPDATE tb_alumnos SET trae_boleta = 'SI' WHERE idAlumno = %s", (id_referencia,))
+            elif subtipo == 'certificado':
+                cursor.execute("UPDATE tb_alumnos SET certificado_incompleto = 'NO' WHERE idAlumno = %s", (id_referencia,))
+            else:
+                cursor.execute("UPDATE tb_alumnos SET trae_boleta = 'SI', certificado_incompleto = 'NO' WHERE idAlumno = %s", (id_referencia,))
+        elif accion == 'resuelto' and tipo == 'equivalencias':
+            cursor.execute("UPDATE tb_alumnos SET estado_pago_equivalencia = 'PAGADO' WHERE idAlumno = %s", (id_referencia,))
+
     @staticmethod
     def resolver_alerta(tipo, id_referencia, accion='resuelto', subtipo='general', motivo=None, usuario=None):
         conexion = get_connection()
         cursor = conexion.cursor()
         try:
             NotificacionesService._asegurar_tabla_alertas(cursor)
-            
-            # Obtener datos de referencia para histórico
-            nombre = None
-            cct = None
-            grupo = None
-            if tipo in ('documentos', 'equivalencias', 'nuevos_alumnos'):
-                cursor.execute("""
-                    SELECT CONCAT_WS(' ', a.nombre, a.apPaterno, a.apMaterno) AS nombre,
-                           gr.clave AS grupo, ct.nombre AS cct
-                    FROM tb_alumnos a
-                    LEFT JOIN tb_grupos gr ON a.idGrupo = gr.id
-                    LEFT JOIN tb_centrotrabajo ct ON COALESCE(gr.id_centroTrabajo, a.id_nivel_ingreso) = ct.id
-                    WHERE a.idAlumno = %s
-                """, (id_referencia,))
-                row = cursor.fetchone()
-                if row:
-                    nombre = row["nombre"] if isinstance(row, dict) else row[0]
-                    grupo = row["grupo"] if isinstance(row, dict) else row[1]
-                    cct = row["cct"] if isinstance(row, dict) else row[2]
-            elif tipo == 'grupos':
-                cursor.execute("""
-                    SELECT g.clave AS grupo, ct.nombre AS cct
-                    FROM tb_grupos g
-                    LEFT JOIN tb_centrotrabajo ct ON g.id_centroTrabajo = ct.id
-                    WHERE g.id = %s
-                """, (id_referencia,))
-                row = cursor.fetchone()
-                if row:
-                    grupo = row["grupo"] if isinstance(row, dict) else row[0]
-                    nombre = f"Grupo {grupo}"
-                    cct = row["cct"] if isinstance(row, dict) else row[1]
-
-            # Registrar en tb_alertas_ignoradas (limpiado en 0)
-            cursor.execute("""
-                INSERT INTO tb_alertas_ignoradas 
-                (tipo, id_referencia, subtipo, accion, motivo, nombre, cct, grupo, usuario, limpiado, created_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, NOW())
-                ON DUPLICATE KEY UPDATE 
-                    accion = VALUES(accion),
-                    motivo = VALUES(motivo),
-                    nombre = VALUES(nombre),
-                    cct = VALUES(cct),
-                    grupo = VALUES(grupo),
-                    usuario = VALUES(usuario),
-                    limpiado = 0,
-                    created_at = NOW()
-            """, (tipo, id_referencia, subtipo, accion, motivo, nombre, cct, grupo, usuario))
-
-            # Si es resuelto y tipo es documentos, actualizar la tabla tb_alumnos
-            if accion == 'resuelto' and tipo == 'documentos':
-                if subtipo == 'boleta':
-                    cursor.execute("UPDATE tb_alumnos SET trae_boleta = 'SI' WHERE idAlumno = %s", (id_referencia,))
-                elif subtipo == 'certificado':
-                    cursor.execute("UPDATE tb_alumnos SET certificado_incompleto = 'NO' WHERE idAlumno = %s", (id_referencia,))
-                else:
-                    cursor.execute("UPDATE tb_alumnos SET trae_boleta = 'SI', certificado_incompleto = 'NO' WHERE idAlumno = %s", (id_referencia,))
-            elif accion == 'resuelto' and tipo == 'equivalencias':
-                cursor.execute("UPDATE tb_alumnos SET estado_pago_equivalencia = 'PAGADO' WHERE idAlumno = %s", (id_referencia,))
-
+            NotificacionesService._registrar_resolucion(cursor, tipo, id_referencia, accion, subtipo, motivo, usuario)
             conexion.commit()
             return {"success": True, "message": "Advertencia actualizada correctamente"}
+        except Exception as e:
+            conexion.rollback()
+            return {"error": str(e)}
+        finally:
+            cursor.close()
+            conexion.close()
+
+    @staticmethod
+    def resolver_lote(alertas, accion='resuelto', motivo=None, usuario=None):
+        """Resuelve u omite varias alertas en una sola transaccion: o se guardan todas o ninguna."""
+        conexion = get_connection()
+        cursor = conexion.cursor()
+        try:
+            NotificacionesService._asegurar_tabla_alertas(cursor)
+            for al in alertas:
+                NotificacionesService._registrar_resolucion(
+                    cursor, al["tipo"], al["id_referencia"], accion, al["subtipo"], motivo, usuario
+                )
+            conexion.commit()
+            return {"success": True, "procesadas": len(alertas)}
         except Exception as e:
             conexion.rollback()
             return {"error": str(e)}
