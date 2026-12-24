@@ -1,4 +1,5 @@
 from app.config.conexion import get_connection
+from app.services.grupos_service import tiene_modalidad_estudio
 import pymysql
 import datetime
 from datetime import timedelta
@@ -25,6 +26,14 @@ class HorariosService:
 
             if not materias or not id_docente:
                 return {"error": "Faltan datos de la materia o docente"}, 400
+
+            # Un grupo con modalidad de estudio ONLINE estudia en Moodle: no lleva horario de clases
+            if tiene_modalidad_estudio(cursor):
+                cursor.execute("SELECT modalidad_estudio FROM tb_grupos WHERE id = %s", (id_grupo,))
+                fila = cursor.fetchone()
+                valor = (fila.get("modalidad_estudio") if isinstance(fila, dict) else fila[0]) if fila else None
+                if str(valor or "").upper() == "ONLINE":
+                    return {"error": "Este grupo es online: sus alumnos estudian en Moodle y no lleva horario de clases."}, 400
 
             query = "INSERT INTO tb_horarios (id_grupo, id_materia, id_docente, diaSemana, horaInicio, horaFin, aula, es_prehorario) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
             
