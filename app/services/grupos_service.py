@@ -1,10 +1,27 @@
 from app.config.conexion import get_connection
 import datetime
 
+_COLUMNA_MODALIDAD_ESTUDIO = False
+
+
+def tiene_modalidad_estudio(cursor):
+    """La columna tb_grupos.modalidad_estudio llega con scripts/2026-12-24_grupos_modalidad_estudio.sql.
+    Mientras no se corra, los grupos funcionan igual y todos cuentan como PRESENCIAL."""
+    global _COLUMNA_MODALIDAD_ESTUDIO
+    if not _COLUMNA_MODALIDAD_ESTUDIO:
+        cursor.execute("SHOW COLUMNS FROM tb_grupos LIKE 'modalidad_estudio'")
+        _COLUMNA_MODALIDAD_ESTUDIO = cursor.fetchone() is not None
+    return _COLUMNA_MODALIDAD_ESTUDIO
+
+
+def normalizar_modalidad_estudio(valor):
+    """ONLINE: todos los alumnos del grupo cursan en línea. Cualquier otro valor es PRESENCIAL."""
+    return "ONLINE" if str(valor or "").strip().upper() == "ONLINE" else "PRESENCIAL"
+
 class GruposService:
     @staticmethod
     # para obtener todos los grupos con búsqueda y paginación
-    def get_all(page=1, limit=50, search="", id_centro_trabajo=None, id_nivel_academico=None, id_generacion=None, status_grupo=None, modalidad_horario=None, dia=None, id_docente=None):
+    def get_all(page=1, limit=50, search="", id_centro_trabajo=None, id_nivel_academico=None, id_generacion=None, status_grupo=None, modalidad_horario=None, dia=None, id_docente=None, modalidad_estudio=None):
         conexion = get_connection()
         cursor = conexion.cursor()
         try:
@@ -66,6 +83,12 @@ class GruposService:
             if status_grupo:
                 where_clauses.append("g.statusGrupo = %s")
                 params.append(status_grupo)
+            con_modalidad_estudio = tiene_modalidad_estudio(cursor)
+            if modalidad_estudio and con_modalidad_estudio:
+                where_clauses.append("g.modalidad_estudio = %s")
+                params.append(normalizar_modalidad_estudio(modalidad_estudio))
+            elif normalizar_modalidad_estudio(modalidad_estudio) == "ONLINE":
+                where_clauses.append("1 = 0")
             if modalidad_horario:
                 modalidad_upper = str(modalidad_horario).strip().upper()
                 if "MATUTINO" in modalidad_upper:
@@ -133,6 +156,7 @@ class GruposService:
             total = cursor.fetchone()["total"]
 
             # Obtener los datos paginados
+            col_modalidad_estudio = "g.modalidad_estudio" if con_modalidad_estudio else "'PRESENCIAL'"
             sql_datos = f"""
                 SELECT 
                     g.id, 
@@ -151,6 +175,7 @@ class GruposService:
                     gen.nombreGeneracion,
                     gen.generacion AS numeroGeneracion,
                     g.modalidadHorario,
+                    {col_modalidad_estudio} AS modalidad_estudio,
                     g.statusGrupo,
                     IFNULL(GROUP_CONCAT(gd.dia), '') AS diasClase,
                     (SELECT COUNT(*) FROM tb_alumnogrupo WHERE idGrupo = g.id AND estado = 'ACTIVO') AS alumnos_count,
@@ -289,6 +314,9 @@ class GruposService:
             cursor.execute(query, values)
             
             id_grupo = cursor.lastrowid
+            if tiene_modalidad_estudio(cursor):
+                cursor.execute("UPDATE tb_grupos SET modalidad_estudio = %s WHERE id = %s",
+                               (normalizar_modalidad_estudio(data.get("modalidad_estudio")), id_grupo))
             
             # Guardar los días de clase si vienen en el payload
             dias_clase = data.get("diasClase", [])
@@ -361,6 +389,9 @@ class GruposService:
                 id_grupo
             )
             cursor.execute(query, values)
+            if "modalidad_estudio" in data and tiene_modalidad_estudio(cursor):
+                cursor.execute("UPDATE tb_grupos SET modalidad_estudio = %s WHERE id = %s",
+                               (normalizar_modalidad_estudio(data.get("modalidad_estudio")), id_grupo))
             
             # Actualizar días de clase si vienen en el payload
             dias_clase = data.get("diasClase", [])

@@ -153,7 +153,8 @@ def get_grupos():
             status_grupo=status_grupo,
             modalidad_horario=modalidad_horario,
             dia=dia,
-            id_docente=id_docente
+            id_docente=id_docente,
+            modalidad_estudio=request.args.get("modalidad_estudio") or request.args.get("modalidadEstudio")
         )
         return jsonify(resultado)
     except Exception as e:
