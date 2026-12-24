@@ -140,7 +140,8 @@ class HorariosService:
             conexion.close()
 
     @staticmethod
-    def validacionHorario(id_grupo, id_materia, id_docente, diaSemana, horaInicio, horaFin, es_prehorario=0):
+    def validacionHorario(id_grupo, id_materia, id_docente, diaSemana, horaInicio, horaFin, es_prehorario=0,
+                          aula=None, exclude_ids=None):
         conexion = get_connection()
         cursor = conexion.cursor(pymysql.cursors.DictCursor)
         try:
