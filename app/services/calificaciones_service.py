@@ -200,6 +200,8 @@ class CalificacionesService:
                         c.extraordinario,
                         c.asistencias,
                         c.total_asistencias,
+                        COALESCE(NULLIF(c.updateBy, ''), c.createBy) AS capturadoPor,
+                        COALESCE(c.updateAt, c.createAt) AS capturadoEl,
                         m.nombreMateria,
                         m.id_nivel_academico AS level_materia
                     FROM tb_calificaciones c
@@ -263,6 +265,8 @@ class CalificacionesService:
                         "total_asistencias": calif["total_asistencias"] if calif else None,
                         # La calificación puede estar registrada bajo otra idMateria con el mismo nombre
                         "idMateriaCalificacion": calif["idMateria"] if calif else None,
+                        "capturadoPor": calif["capturadoPor"] if calif else None,
+                        "capturadoEl": calif["capturadoEl"] if calif else None,
                     })
                 
             else:
@@ -285,7 +289,9 @@ class CalificacionesService:
                         c.semestral,
                         c.extraordinario,
                         c.asistencias,
-                        c.total_asistencias
+                        c.total_asistencias,
+                        COALESCE(NULLIF(c.updateBy, ''), c.createBy) AS capturadoPor,
+                        COALESCE(c.updateAt, c.createAt) AS capturadoEl
                     FROM tb_materias m
                     LEFT JOIN tb_calificaciones c ON c.idMateria = m.id AND c.idAlumno = %s
                     WHERE (m.idCentroTrabajo = %s OR m.idCentroTrabajo IS NULL)
@@ -391,6 +397,9 @@ class CalificacionesService:
                         "tipoAcreditacion": mat.get("tipoAcreditacion") or ("EQUIVALENCIA" if is_equiv else "ORDINARIO"),
                         "observaciones": mat.get("observaciones"),
                         "fechaEvaluacion": str(mat["fechaEvaluacion"]) if mat.get("fechaEvaluacion") else None,
+                        # Quién guardó la calificación por última vez (solo de control; no sale al imprimir)
+                        "capturado_por": mat.get("capturadoPor") if tiene_calif or is_equiv else None,
+                        "capturado_el": mat["capturadoEl"].strftime("%Y-%m-%d %H:%M") if (tiene_calif or is_equiv) and mat.get("capturadoEl") else None,
                         "aprobada": float(calif_val) >= 6.0 if tiene_calif else False,
                         "parcial1": float(mat["parcial1"]) if mat.get("parcial1") is not None else None,
                         "parcial2": float(mat["parcial2"]) if mat.get("parcial2") is not None else None,
