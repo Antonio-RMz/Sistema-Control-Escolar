@@ -24,6 +24,7 @@ from app.routes.usuarios import usuarios_bp
 from app.routes.historial_alumnos import historial_alumnos_bp
 from app.routes.online import online_bp
 from app.routes.metricas import metricas_bp
+from app.routes.reportes_generales import reportes_generales_bp
 from app.routes.estado_cuenta import estado_cuenta_bp
 from app.routes.certificados_inf import certificados_inf_bp
 from app.routes.tickets import tickets_bp
@@ -75,6 +76,7 @@ def create_app():
     app.register_blueprint(historial_alumnos_bp)
     app.register_blueprint(online_bp)
     app.register_blueprint(metricas_bp)
+    app.register_blueprint(reportes_generales_bp)
     app.register_blueprint(estado_cuenta_bp)
     app.register_blueprint(certificados_inf_bp)
     app.register_blueprint(tickets_bp)
