@@ -12,12 +12,12 @@ Reglas de negocio (definidas por la escuela):
   - A  = asistió.
   - R  = llegó tarde: cuenta como ASISTENCIA, pero se conserva y reporta el retardo.
   - F  = no vino.
-  - J  = no vino, pero avisó / pidió permiso / entregó justificante. NO es asistencia
-         (físicamente no llegó): es una FALTA JUSTIFICADA. Puede registrarse el mismo día
-         o editarse después sobre una falta. También cuentan los justificantes de
-         Administración (tb_justificaciones_alumnos).
-  - Resumen de boleta: asistencias del total de días con pase de lista, faltas totales
-    y, de esas faltas, cuántas y cuándo se justificaron.
+  - J  = justificante (avisó / pidió permiso / entregó justificante). CUENTA COMO ASISTENCIA,
+         pero se reporta aparte como justificada (decisión de la escuela, dic-2026; antes era
+         falta justificada). Puede registrarse el mismo día o editarse después sobre una falta.
+         También cuentan los justificantes de Administración (tb_justificaciones_alumnos).
+  - Resumen de boleta: asistencias (A + R + J) del total de días con pase de lista, faltas (F)
+    y, aparte, cuántos días fueron con justificante y cuándo.
   - No hay umbral de riesgo por ahora.
   - Días especiales del grupo: INHABIL y SUSPENSION no cuentan como día de clase ni como falta
     (su pase, si lo hubo, se ignora). EN_LINEA sí es día de clase y cuenta como asistencia
@@ -60,17 +60,22 @@ def _contadores():
 
 
 def _resumen(c):
-    """Resumen estilo boleta a partir de los contadores por día."""
+    """
+    Resumen estilo boleta a partir de los contadores por día.
+    El justificante (J) cuenta como asistencia y se reporta aparte. Los nombres de campo
+    "faltas_justificadas" / "faltas_sin_justificar" se conservan por compatibilidad
+    (boleta, métricas): ahora son "justificadas" (dentro de asistencias) y "faltas" (F).
+    """
     dias_registrados = c['A'] + c['R'] + c['F'] + c['J']
-    asistencias = c['A'] + c['R']
-    faltas = c['F'] + c['J']
+    asistencias = c['A'] + c['R'] + c['J']
     return {
         'dias_registrados': dias_registrados,     # "del total que hubo"
-        'asistencias': asistencias,               # A + R
+        'asistencias': asistencias,               # A + R + J
         'retardos': c['R'],                       # incluidos en asistencias
-        'faltas': faltas,                         # F + J
-        'faltas_justificadas': c['J'],
-        'faltas_sin_justificar': c['F'],
+        'justificadas': c['J'],                   # incluidas en asistencias
+        'faltas': c['F'],                         # solo F
+        'faltas_justificadas': c['J'],            # = justificadas (nombre anterior)
+        'faltas_sin_justificar': c['F'],          # = faltas (nombre anterior)
         'sin_registro': c['SIN_REGISTRO'],        # días con pase en el grupo, sin marca para el alumno
         'porcentaje_asistencia': _pct(asistencias, dias_registrados),
     }
@@ -388,6 +393,7 @@ class ReportesAsistenciasBtiService:
                 'asistencias': r['asistencias'],
                 'retardos': r['retardos'],
                 'faltas': r['faltas'],
+                'justificadas': r['justificadas'],
                 'faltas_justificadas': r['faltas_justificadas'],
                 'sin_registro': r['sin_registro'],
                 'porcentaje_asistencia': r['porcentaje_asistencia'],
@@ -462,3 +468,113 @@ class ReportesAsistenciasBtiService:
         finally:
             cursor.close()
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Exportación a Excel del reporte del grupo
+    # ------------------------------------------------------------------
+    @staticmethod
+    def excel_grupo(id_grupo, desde=None, hasta=None, parcial=None):
+        """
+        Excel (.xlsx) del reporte del grupo: resumen, alumnos, por día y detalle de faltas y
+        justificantes. Devuelve (bytes, nombre_archivo) o ({error}, status).
+        """
+        import io
+        from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+        from openpyxl.utils import get_column_letter
+
+        conn = get_connection()
+        cursor = conn.cursor()
+        try:
+            ctx, err = ReportesAsistenciasBtiService._cargar_contexto(cursor, id_grupo, desde, hasta, parcial=parcial)
+            if err:
+                return err
+            calc = ReportesAsistenciasBtiService.calcular_grupo(ctx)
+            cob = ReportesAsistenciasBtiService._info_cobertura(ctx)
+            info = ReportesAsistenciasBtiService._info_grupo(ctx)
+
+            detalle = []  # faltas y justificantes con fecha
+            for al in ctx['alumnos']:
+                for fecha in ctx['calendario']:
+                    e = ReportesAsistenciasBtiService._estado_dia(ctx, al['idAlumno'], fecha)
+                    if e['estatus'] in ('F', 'J'):
+                        detalle.append((ReportesAsistenciasBtiService._nombre(al), al.get('numeroControl') or '',
+                                        fecha, DIAS_NOMBRE.get(fecha.isoweekday(), ''),
+                                        'Justificante' if e['estatus'] == 'J' else 'Falta',
+                                        'Administración' if e['origen'] == 'ADMINISTRACION' else ('Pase de lista' if e['estatus'] == 'J' else ''),
+                                        e['observaciones'] or ''))
+        finally:
+            cursor.close()
+            conn.close()
+
+        marca = PatternFill('solid', fgColor='26687B')
+        borde = Border(bottom=Side(style='thin', color='E2E8F0'))
+        def hoja(ws, encabezados, filas, anchos):
+            ws.append(encabezados)
+            for c in ws[1]:
+                c.font = Font(bold=True, color='FFFFFF')
+                c.fill = marca
+                c.alignment = Alignment(vertical='center', wrap_text=True)
+            for f in filas:
+                ws.append(list(f))
+            for i, ancho in enumerate(anchos, start=1):
+                ws.column_dimensions[get_column_letter(i)].width = ancho
+            for fila in ws.iter_rows(min_row=2):
+                for c in fila:
+                    c.border = borde
+            ws.freeze_panes = 'A2'
+
+        pct = lambda v: (v / 100) if v is not None else None
+        r = calc['resumen']
+        periodo = f"{ctx['rango_inicio'].strftime('%d/%m/%Y')} al {ctx['rango_fin'].strftime('%d/%m/%Y')}"
+        if ctx.get('parcial'):
+            periodo = f"{ctx['parcial']['numero']}° parcial: {periodo}"
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'Resumen'
+        filas = [
+            ('Grupo', info['clave']), ('Semestre', info['nivel'] or ''), ('Periodo', periodo),
+            ('Alumnos activos', r['total_alumnos']),
+            ('Días de clase', cob['dias_programados']), ('Días con pase de lista', cob['dias_con_pase']),
+            ('Asistencia del grupo', pct(r['porcentaje_asistencia'])),
+            ('Asistencias (incluye retardos y justificantes)', r['asistencias']),
+            ('Retardos', r['retardos']), ('Justificantes', r['justificadas']), ('Faltas', r['faltas']),
+        ]
+        for f in filas:
+            ws.append(f)
+        for c in ws['A']:
+            c.font = Font(bold=True, color='475569')
+        ws['B7'].number_format = '0.0%'
+        ws.column_dimensions['A'].width = 44
+        ws.column_dimensions['B'].width = 30
+
+        hoja(wb.create_sheet('Alumnos'),
+             ['Alumno', 'Matrícula', 'Días con pase', 'Asistencias', 'Retardos', 'Justificantes', 'Faltas', 'Sin marca', '% Asistencia'],
+             [(a['nombreCompleto'], a['numeroControl'], a['dias_registrados'], a['asistencias'], a['retardos'],
+               a['justificadas'], a['faltas'], a['sin_registro'], pct(a['porcentaje_asistencia'])) for a in calc['alumnos']],
+             [40, 16, 13, 13, 11, 13, 10, 11, 13])
+        for c in wb['Alumnos']['I'][1:]:
+            c.number_format = '0.0%'
+
+        hoja(wb.create_sheet('Por día'),
+             ['Fecha', 'Día', 'Asistencias', 'Retardos', 'Justificantes', 'Faltas', 'Sin marca', '% Asistencia'],
+             [(datetime.date.fromisoformat(d['fecha']), d['dia_nombre'], d['asistencias'], d['retardos'],
+               d['justificadas'], d['faltas'], d['sin_registro'], pct(d['porcentaje_asistencia'])) for d in calc['por_dia']],
+             [13, 12, 13, 11, 13, 10, 11, 13])
+        for c in wb['Por día']['A'][1:]:
+            c.number_format = 'DD/MM/YYYY'
+        for c in wb['Por día']['H'][1:]:
+            c.number_format = '0.0%'
+
+        hoja(wb.create_sheet('Faltas y justificantes'),
+             ['Alumno', 'Matrícula', 'Fecha', 'Día', 'Tipo', 'Origen del justificante', 'Motivo / observaciones'],
+             detalle, [40, 16, 13, 12, 14, 22, 50])
+        for c in wb['Faltas y justificantes']['C'][1:]:
+            c.number_format = 'DD/MM/YYYY'
+
+        salida = io.BytesIO()
+        wb.save(salida)
+        clave = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in (info['clave'] or str(id_grupo)))
+        sufijo = f"_p{ctx['parcial']['numero']}" if ctx.get('parcial') else ''
+        return salida.getvalue(), f"asistencias_{clave}{sufijo}.xlsx"

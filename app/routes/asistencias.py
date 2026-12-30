@@ -548,6 +548,28 @@ def get_reporte_bti_grupo(id_grupo):
         return jsonify({"error": str(e)}), 500
 
 
+@asistencias_bp.route("/reportes/asistencias/bti/grupo/<int:id_grupo>/excel", methods=["GET"])
+def get_reporte_bti_grupo_excel(id_grupo):
+    """
+    Reporte BTI del grupo en Excel (.xlsx): resumen, alumnos, por día y faltas/justificantes.
+    Mismos filtros que el reporte: ?desde&hasta o ?parcial=1..3
+    """
+    try:
+        from flask import Response
+        from app.services.reportes_asistencias_bti_service import ReportesAsistenciasBtiService
+        resultado = ReportesAsistenciasBtiService.excel_grupo(
+            id_grupo, request.args.get("desde"), request.args.get("hasta"), request.args.get("parcial")
+        )
+        if isinstance(resultado[0], dict):
+            return jsonify(resultado[0]), resultado[1]
+        datos, nombre = resultado
+        return Response(datos, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+    except Exception as e:
+        from app.utils.seguridad import error_interno
+        return error_interno(e, "excel reporte asistencias BTI")
+
+
 @asistencias_bp.route("/reportes/asistencias/bti/grupo/<int:id_grupo>/alumno/<int:id_alumno>", methods=["GET"])
 def get_reporte_bti_alumno(id_grupo, id_alumno):
     """
