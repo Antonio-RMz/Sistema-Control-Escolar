@@ -1035,7 +1035,7 @@ class OnlineService:
 
         def actividad(a):
             return {k: a.get(k) for k in ("nombre", "tipo", "url", "entrega", "fecha_entrega",
-                                          "calificacion", "calificacion_max", "calificacion_txt")}
+                                          "calificacion", "calificacion_max", "calificacion_txt", "tiene_comentarios")}
 
         cursos = []
         for c in datos["cursos"]:

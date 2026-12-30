@@ -87,6 +87,15 @@ def _fecha(epoch):
     return datetime.datetime.fromtimestamp(int(epoch)).isoformat(timespec="minutes") if epoch else None
 
 
+def _hay_comentario(gi):
+    """True si la calificación trae retroalimentación con texto (el HTML vacío de los editores no cuenta)."""
+    if not gi or gi.get("gradeishidden"):
+        return False
+    texto = re.sub(r"<[^>]+>", " ", str(gi.get("feedback") or ""))
+    texto = texto.replace("&nbsp;", " ").replace("\u00a0", " ")
+    return bool(texto.strip())
+
+
 def _num(v):
     try:
         return round(float(v), 2)
@@ -295,6 +304,8 @@ class MoodleService:
                     "calificacion": _num(gi.get("graderaw")), "calificacion_max": _num(gi.get("grademax")),
                     "calificacion_txt": gi.get("gradeformatted") if gi.get("graderaw") is not None else None,
                     "fecha_calificacion": _fecha(gi.get("gradedategraded")),
+                    # Solo si hay comentario del profesor (el texto no se manda); no cuenta si la calificación está oculta
+                    "tiene_comentarios": _hay_comentario(gi),
                 }
                 if m.get("modname") == "assign" and m.get("instance"):
                     asignaciones[int(m["instance"])] = act

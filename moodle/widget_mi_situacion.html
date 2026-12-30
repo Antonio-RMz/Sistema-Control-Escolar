@@ -68,6 +68,10 @@
       '.ice-sit .tipo{font-size:12px;color:var(--muted);margin-left:6px}',
       '.ice-sit .est{display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}',
       '.ice-sit .cal{text-align:right;white-space:nowrap;width:110px}',
+      '.ice-sit .cal .coment{display:inline-flex;align-items:center;gap:4px;margin-right:10px;font-size:12px;font-weight:600;color:var(--accent);text-decoration:none;vertical-align:middle}',
+      '.ice-sit .cal .coment:hover{text-decoration:underline}',
+      '.ice-sit .cal .coment svg{width:14px;height:14px;flex:none}',
+      '@media (max-width:720px){.ice-sit .cal .coment .txt{display:none}}',
       '.ice-sit .cal b{font-size:15px}',
       '.ice-sit .cal span{color:var(--muted);font-size:12px}',
       '.ice-sit .cerrada td{color:var(--muted);font-size:13px}',
@@ -173,6 +177,17 @@
     return ['#9ca3af', 'Sin entregar'];
   }
 
+  // Aviso de que el profesor dejó comentarios; el texto se lee en la actividad de Moodle
+  var ICONO_COMENT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+  function marcaComentario(a) {
+    if (!a.tiene_comentarios) return '';
+    var titulo = 'Tu profesor dejó comentarios en esta actividad';
+    var cont = ICONO_COMENT + '<span class="txt">Comentario</span>';
+    return a.url
+      ? '<a class="coment" href="' + esc(a.url) + '" title="' + titulo + '" aria-label="' + titulo + '">' + cont + '</a>'
+      : '<span class="coment" title="' + titulo + '">' + cont + '</span>';
+  }
+
   function pintarCalificaciones(d) {
     var cont = document.getElementById('ice-calif');
     if (!cont) return;
@@ -220,7 +235,7 @@
               '<td>' + (a.url ? '<a class="act" href="' + esc(a.url) + '">' + esc(a.nombre) + '</a>' : esc(a.nombre)) +
                 (a.tipo ? '<span class="tipo">' + esc(a.tipo) + '</span>' : '') + '</td>' +
               '<td class="ocultar-movil"><span class="est"><span class="punto" style="background:' + e[0] + '"></span>' + e[1] + '</span></td>' +
-              '<td class="cal">' + (p != null
+              '<td class="cal">' + marcaComentario(a) + (p != null
                 ? '<b' + (p < 60 ? ' class="rojo"' : '') + '>' + numero(a.calificacion) + '</b> <span>/ ' + numero(a.calificacion_max) + '</span>'
                 : '<span>—</span>') + '</td>' +
             '</tr>';
