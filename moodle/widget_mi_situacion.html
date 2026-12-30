@@ -71,6 +71,7 @@
       '.ice-sit .cal b{font-size:15px}',
       '.ice-sit .cal span{color:var(--muted);font-size:12px}',
       '.ice-sit .cerrada td{color:var(--muted);font-size:13px}',
+      '.ice-sit .cerrada .cubierta{color:var(--ink);font-weight:600}',
       '.ice-sit .cargando{padding:14px 12px;color:var(--muted);font-size:14px;border:1px solid var(--line);border-radius:8px}',
       '@media (max-width:720px){.ice-sit .curso-datos{display:none}.ice-sit td.unidad{width:64px}}',
 
@@ -200,6 +201,11 @@
         cuerpo = '<div class="vacio">No se pudo consultar esta materia en Moodle. Intenta más tarde.</div>';
       } else {
         var filas = (c.unidades || []).map(function (u) {
+          // Pagada por adelantado: ya está cubierta, se abre sola en su día de cobro
+          if (!u.abierta && u.se_abre) {
+            return '<tr class="cerrada"><td class="unidad">Unidad ' + u.unidad + '</td><td colspan="3"><span class="cubierta">Unidad cubierta.</span> Se habilita el ' +
+              esc(diaSemana(u.se_abre)) + ' ' + fmtFecha(u.se_abre) + '.</td></tr>';
+          }
           if (!u.abierta) {
             return '<tr class="cerrada"><td class="unidad">Unidad ' + u.unidad + '</td><td colspan="3">Se habilita al pagar esta unidad.</td></tr>';
           }

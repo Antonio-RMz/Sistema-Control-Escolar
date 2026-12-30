@@ -961,14 +961,20 @@ class OnlineService:
                 raise OnlineError("El alumno todavía no tiene cuenta de Moodle.")
             if not MoodleService.configurado():
                 raise OnlineError("Moodle no está configurado (MOODLE_URL / MOODLE_TOKEN).", 503)
-            cur.execute("SELECT semana_global FROM tb_alumno_semanas_online WHERE id_alumno = %s AND estatus = 'HABILITADA'",
-                        (id_alumno,))
+            cur.execute("SELECT semana_global, estatus FROM tb_alumno_semanas_online "
+                        "WHERE id_alumno = %s AND estatus IN ('HABILITADA', 'EN_ESPERA')", (id_alumno,))
             abiertas = {}
+            # Pagadas por adelantado (EN_ESPERA): bloque -> {unidad: fecha en que se abre (día de cobro del alumno)}
+            en_espera = {}
             for r in cur.fetchall():
                 g = int(r["semana_global"])
                 if 1 <= g <= len(plan["mapa"]):
                     pos = plan["mapa"][g - 1]
-                    abiertas[pos["id_plan_bloque"]] = max(abiertas.get(pos["id_plan_bloque"], 0), int(pos["semana_bloque"]))
+                    if r["estatus"] == "HABILITADA":
+                        abiertas[pos["id_plan_bloque"]] = max(abiertas.get(pos["id_plan_bloque"], 0), int(pos["semana_bloque"]))
+                    else:
+                        en_espera.setdefault(pos["id_plan_bloque"], {})[int(pos["semana_bloque"])] = \
+                            _iso(fecha_cobro_semana(grupo, g, al))
         finally:
             cur.close()
             con.close()
@@ -976,7 +982,7 @@ class OnlineService:
         # Materias en el orden en que el alumno cursa los bloques (respeta su orden especial)
         vistos, trabajos = [], []
         for pos in plan["mapa"]:
-            if pos["id_plan_bloque"] in abiertas and pos["id_plan_bloque"] not in vistos:
+            if (pos["id_plan_bloque"] in abiertas or pos["id_plan_bloque"] in en_espera) and pos["id_plan_bloque"] not in vistos:
                 vistos.append(pos["id_plan_bloque"])
         for id_bloque in vistos:
             b = next(x for x in plan["bloques"] if x["id"] == id_bloque)
@@ -987,7 +993,8 @@ class OnlineService:
 
         def consultar(trabajo):
             b, c = trabajo
-            total, n = int(b["semanas"]), abiertas[b["id"]]
+            total, n = int(b["semanas"]), abiertas.get(b["id"], 0)
+            espera = en_espera.get(b["id"], {})
             fila = {"trimestre": b["trimestre"], "bloque": b["bloque"], "curso": c["nombre"],
                     "moodle_course_id": c.get("moodle_course_id"), "total_unidades": total, "unidades_abiertas": n,
                     "unidades": [], "sin_unidad": [], "avisos": [], "error": None}
@@ -998,7 +1005,9 @@ class OnlineService:
             if not ok:
                 fila["error"] = str(datos)
                 return fila
-            fila["unidades"] = [{"unidad": u, "abierta": u <= n, "actividades": datos["unidades"].get(u, [])}
+            # se_abre: la unidad ya está pagada pero se abre hasta esa fecha
+            fila["unidades"] = [{"unidad": u, "abierta": u <= n, "se_abre": None if u <= n else espera.get(u),
+                                 "actividades": datos["unidades"].get(u, [])}
                                 for u in range(1, total + 1)]
             fila["sin_unidad"] = datos["sin_unidad"]
             fila["avisos"] = datos["avisos"]
@@ -1041,6 +1050,7 @@ class OnlineService:
                 "unidades": [{
                     "unidad": u["unidad"],
                     "abierta": u["abierta"],
+                    "se_abre": u.get("se_abre"),
                     "actividades": [actividad(a) for a in u["actividades"] if a.get("visible")] if u["abierta"] else [],
                 } for u in c["unidades"]],
             })
