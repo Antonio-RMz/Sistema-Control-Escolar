@@ -310,8 +310,7 @@ class TicketsService:
         if nuevo not in ESTATUS_ADMIN:
             raise TicketError("Estatus no válido.")
         texto = _texto(data, "texto", 5000, nombre="el comentario")
-        if nuevo in ("RESUELTO", "NO_PROCEDE") and not texto:
-            raise TicketError("Escribe qué se hizo (o por qué no procede), para que QA sepa qué revisar.")
+        # La nota es opcional: basta con cambiar el estatus (si la escriben, queda en el historial).
         return TicketsService._mover(id_ticket, nuevo, usuario, nombre, texto)
 
     @staticmethod
