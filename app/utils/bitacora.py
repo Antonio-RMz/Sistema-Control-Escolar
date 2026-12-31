@@ -55,6 +55,8 @@ _REGLAS = [
     (None, r"^/asistencias/upload$", "Asistencias", "Carga del checador"),
     (None, r"^/clear_asistencias_personal$", "Asistencias", "Borrar asistencias del personal"),
     (None, r"^/clear_asistencias$", "Asistencias", "Borrar asistencias de docentes"),
+    (None, r"^/nomina-docentes/tarifas/\d+$", "Nómina", "Tarifa por hora del docente"),
+    (None, r"^/nomina-docentes/ajustes/\d+$", "Nómina", "EXTRA y GAST de la quincena"),
     (None, r"^/docentes/\d+/credenciales$", "Docentes", "Usuario y contraseña del docente"),
     (None, r"^/(createDocentes|updateDocente|deleteDocente)", "Docentes", None),
     (None, r"^/(createGrupos|updateGrupo|deleteGrupo)", "Grupos", None),

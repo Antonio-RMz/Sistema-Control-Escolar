@@ -31,6 +31,7 @@ from app.routes.tickets import tickets_bp
 from app.routes.perfil import perfil_bp
 from app.routes.bitacora import bitacora_bp
 from app.routes.institucion import institucion_bp
+from app.routes.nomina_docentes import nomina_docentes_bp
 from app.routes.seguridad_cuenta import seguridad_cuenta_bp
 from app.utils.seguridad import registrar_token_api
 from app.utils.bitacora import registrar_bitacora
@@ -90,6 +91,7 @@ def create_app():
     app.register_blueprint(perfil_bp)
     app.register_blueprint(bitacora_bp)
     app.register_blueprint(institucion_bp)
+    app.register_blueprint(nomina_docentes_bp)
     app.register_blueprint(seguridad_cuenta_bp)
 
     # Iniciar programador de tareas diario (7:00 AM)
