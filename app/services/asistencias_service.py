@@ -143,7 +143,11 @@ class AsistenciasService:
         }
 
     @staticmethod
-    def procesar_excel(file_stream):
+    def procesar_excel(file_stream, resumen=None):
+        # resumen (dict opcional): se llena con el periodo leído, los IDs del biométrico
+        # que no están ligados a ningún docente o personal y cuántos días se guardaron
+        if resumen is None:
+            resumen = {}
         # 1. Leer el archivo Excel en memoria usando pandas
         xls = pd.ExcelFile(file_stream)
         sheet_name = None
@@ -206,6 +210,14 @@ class AsistenciasService:
         conexion = get_connection()
         cursor = conexion.cursor(pymysql.cursors.DictCursor)
         registros_procesados = 0
+        resumen.update({
+            'periodo': f"{start_date:%Y-%m-%d} ~ {end_date:%Y-%m-%d}",
+            'hoja': sheet_name,
+            'ids_leidos': 0,
+            'sin_mapeo': [],
+            'docentes': 0,
+            'personal': 0,
+        })
         # Los marcajes del día se guardan si ya se ejecutó scripts/2026-11-27_asistencias_docentes_marcajes.sql
         guarda_marcajes = AsistenciasService._tiene_columna_marcajes(cursor)
 
@@ -263,10 +275,17 @@ class AsistenciasService:
                     cursor.execute("SELECT idPersonal, es_servicio_social FROM tb_personal WHERE idBiometrico = %s", (str(teacher_id),))
                     row_personal = cursor.fetchone()
 
+                    resumen['ids_leidos'] += 1
                     if not row_docente and not row_personal:
+                        resumen['sin_mapeo'].append({'id': teacher_id, 'nombre': teacher_name})
                         # Si no hay mapeo de biométrico registrado en la base de datos, lo ignoramos
                         r += 2
                         continue
+
+                    if row_docente:
+                        resumen['docentes'] += 1
+                    else:
+                        resumen['personal'] += 1
 
                     # La siguiente fila contiene los tiempos de asistencia diarios
                     r_times = r + 1
@@ -301,12 +320,11 @@ class AsistenciasService:
                         for col_idx in range(min(max_days, len(df.columns))):
                             cell_value = df.iloc[r_times, col_idx]
                             
-                            # Determinar la fecha exacta
-                            day_num = col_idx + 1
-                            try:
-                                date_val = datetime.date(start_date.year, start_date.month, day_num)
-                            except ValueError:
-                                continue
+                            # Cada columna es un día contado desde el inicio del periodo
+                            # (en una quincena 16-31 la columna 0 es el día 16, no el 1)
+                            date_val = start_date + timedelta(days=col_idx)
+                            if date_val > end_date:
+                                break
 
                             # Parsear marcajes del Excel para este día
                             cell_str = str(cell_value).strip() if not pd.isna(cell_value) else ""
@@ -557,6 +575,7 @@ class AsistenciasService:
                     r += 1
             
             conexion.commit()
+            resumen['registros'] = registros_procesados
             return registros_procesados
 
         except Exception as e:

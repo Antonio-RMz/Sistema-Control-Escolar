@@ -54,12 +54,31 @@ def upload_asistencias():
         file.save(file_path)
         
         # Procesar e importar el archivo recién guardado
+        resumen = {}
         with open(file_path, "rb") as f:
-            AsistenciasService.procesar_excel(f)
-        
+            AsistenciasService.procesar_excel(f, resumen)
+
+        # Si no se guardó ningún día, el import no sirvió: decirlo en vez de responder "éxito"
+        if not resumen.get("registros"):
+            if not resumen.get("ids_leidos"):
+                motivo = (f"No se encontró ningún bloque 'ID:' en la hoja '{resumen.get('hoja')}'. "
+                          "Exporta el 'Reporte de Asistencia' (eventos) del biométrico.")
+            elif not resumen.get("docentes") and not resumen.get("personal"):
+                motivo = ("Ningún ID del biométrico está ligado a un docente o personal. "
+                          "Captura el ID biométrico en el docente.")
+            else:
+                motivo = (f"Los docentes encontrados no tienen clases registradas en el periodo "
+                          f"{resumen.get('periodo')}.")
+            return jsonify({
+                "error": f"No se guardó ninguna asistencia. {motivo}",
+                "filename": filename,
+                **resumen
+            }), 422
+
         return jsonify({
-            "mensaje": "Archivo recibido y guardado correctamente",
-            "filename": filename
+            "mensaje": "Archivo recibido y procesado correctamente",
+            "filename": filename,
+            **resumen
         }), 200
         
     except ValueError as ve:
