@@ -1,5 +1,6 @@
 from flask import Blueprint, jsonify, request
 from app.services.centros_trabajo_service import CentrosTrabajoService
+from app.utils.seguridad import error_interno, usuario_solicitante
 
 centros_trabajo_bp = Blueprint("centros_trabajo", __name__)
 
@@ -91,9 +92,38 @@ def create_centro_trabajo():
         description: Error interno del servidor
     """
     try:
-        data = request.json
-        if not data.get("clave") or not data.get("nombre"):
-            return jsonify({"error": "Faltan datos"}), 400
-        return jsonify(CentrosTrabajoService.create_centro_trabajo(data))
+        data = request.get_json(silent=True) or {}
+        resultado, estado = CentrosTrabajoService.create_centro_trabajo(data, usuario_solicitante())
+        return jsonify(resultado), estado
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return error_interno(e, "crear centro de trabajo")
+
+
+@centros_trabajo_bp.route("/centroTrabajo/<int:id_cct>", methods=["PUT"])
+def update_centro_trabajo(id_cct):
+    """
+    Editar centro de trabajo (clave, nombre, dirección, teléfono, correo, programa, tipo de periodo)
+    ---
+    parameters:
+      - {name: id_cct, in: path, type: integer, required: true}
+      - {name: body, in: body, required: true, schema: {type: object}}
+    responses:
+      200: {description: Actualizado}
+      400: {description: Datos inválidos}
+      404: {description: No existe}
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        resultado, estado = CentrosTrabajoService.update_centro_trabajo(id_cct, data, usuario_solicitante())
+        return jsonify(resultado), estado
+    except Exception as e:
+        return error_interno(e, "editar centro de trabajo")
+
+
+@centros_trabajo_bp.route("/centroTrabajo/catalogos", methods=["GET"])
+def catalogos_centro_trabajo():
+    """Programas y tipos de periodo para el formulario de centros de trabajo."""
+    try:
+        return jsonify({"success": True, "data": CentrosTrabajoService.catalogos()})
+    except Exception as e:
+        return error_interno(e, "catalogos centro de trabajo")
