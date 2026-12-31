@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from flask import Blueprint, jsonify, request
 
 from app.config.conexion import get_connection
+from app.utils.bitacora import ahora_mexico
 from app.utils.seguridad import error_interno
 
 bitacora_bp = Blueprint("bitacora", __name__)
@@ -28,7 +29,7 @@ def _iso(valor):
 
 def _filtros():
     """WHERE y parámetros a partir de la query. Lanza ValueError con mensaje para el usuario."""
-    hoy = date.today()
+    hoy = ahora_mexico().date()  # no date.today(): el servidor puede estar en UTC
     try:
         desde = _fecha(request.args.get("desde"), hoy - timedelta(days=6))
         hasta = _fecha(request.args.get("hasta"), hoy)
@@ -57,6 +58,22 @@ def _filtros():
         where.append("(accion LIKE %s OR nombre LIKE %s OR usuario LIKE %s OR ruta LIKE %s OR detalle LIKE %s OR cambios LIKE %s)")
         params += [like] * 6
     return " AND ".join(where), params, desde, hasta
+
+
+_MAX_CAMBIOS_LISTA = 200
+
+
+def _fila_lista(r):
+    """Fila de la lista con el desglose de lo que cambió (alumno, materia, campo, antes, después)."""
+    try:
+        cambios = json.loads(r.pop("cambios")) if r.get("cambios") else []
+    except ValueError:
+        cambios = []
+    alumnos = {c.get("alumno") for c in cambios if c.get("alumno")}
+    return {**r, "fecha": _iso(r["fecha"]), "con_cambios": bool(cambios), "total_cambios": len(cambios),
+            "cambios": [{k: c.get(k) for k in ("alumno", "materia", "tipo", "campo", "antes", "despues")}
+                        for c in cambios[:_MAX_CAMBIOS_LISTA]],
+            "alumno": next(iter(alumnos)) if len(alumnos) == 1 else None}
 
 
 @bitacora_bp.route("/bitacora", methods=["GET"])
@@ -93,11 +110,11 @@ def listar_bitacora():
         total = cur.fetchone()["total"]
         cur.execute(
             "SELECT id, fecha, usuario, nombre, rol, modulo, accion, metodo, entidad, ip, "
-            "cambios IS NOT NULL AS con_cambios "
+            "cambios "
             f"FROM tb_bitacora WHERE {where} ORDER BY fecha DESC, id DESC LIMIT %s OFFSET %s",
             params + [_POR_PAGINA, (pagina - 1) * _POR_PAGINA],
         )
-        filas = [{**r, "fecha": _iso(r["fecha"]), "con_cambios": bool(r["con_cambios"])} for r in cur.fetchall()]
+        filas = [_fila_lista(r) for r in cur.fetchall()]
 
         # Opciones de los filtros (en el rango de fechas, sin los demás filtros)
         rango = [desde, hasta + timedelta(days=1)]

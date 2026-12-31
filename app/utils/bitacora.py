@@ -8,6 +8,7 @@ En calificaciones además se guarda el antes y después de cada valor que cambi�
 
 Solo lee y agrega registros: si la tabla no existe o algo falla, la petición sigue normal.
 """
+import datetime
 import json
 import re
 from decimal import Decimal
@@ -86,6 +87,15 @@ _NOMBRE_CAMPO = {"calificacion": "Calificación", "parcial1": "Parcial 1", "parc
                  "parcial3": "Parcial 3", "semestral": "Semestral", "extraordinario": "Extraordinario"}
 
 _MAX_DETALLE = 60_000
+
+
+def ahora_mexico():
+    """Hora de México sin zona: el servidor y MySQL pueden estar en UTC (igual que en alumnos_service)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.datetime.now(ZoneInfo("America/Mexico_City")).replace(tzinfo=None)
+    except Exception:
+        return datetime.datetime.utcnow() - datetime.timedelta(hours=6)
 
 
 def _clasificar(metodo, ruta):
@@ -258,9 +268,10 @@ def registrar_bitacora(app):
                     despues = _leer_calificaciones(cursor, g.bitacora_alcance)
                     cambios = _diferencias(cursor, g.bitacora_antes, despues)
                 cursor.execute(
-                    "INSERT INTO tb_bitacora (usuario, nombre, rol, modulo, accion, metodo, ruta, entidad, estado, ip, detalle, cambios) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    "INSERT INTO tb_bitacora (fecha, usuario, nombre, rol, modulo, accion, metodo, ruta, entidad, estado, ip, detalle, cambios) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                     (
+                        ahora_mexico(),
                         (request.headers.get("X-Usuario") or "desconocido")[:100],
                         unquote(request.headers.get("X-Usuario-Nombre") or "")[:150] or None,
                         (request.headers.get("X-Usuario-Rol") or "")[:40] or None,
