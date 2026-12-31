@@ -14,8 +14,9 @@ import re
 from flask import Blueprint, Response, jsonify, request
 
 from app.config.conexion import get_connection
+from app.utils import correo, verificacion
 from app.utils.seguridad import (
-    auditar, error_interno, hash_password, validar_password_nueva, verificar_password,
+    auditar, error_interno, hash_password, log, validar_password_nueva, verificar_password,
 )
 
 perfil_bp = Blueprint("perfil", __name__)
@@ -241,7 +242,8 @@ def cambiar_password_propia(id_cuenta):
         data = request.get_json(silent=True) or {}
         conexion = get_connection()
         cursor = conexion.cursor()
-        cursor.execute("SELECT id, rol, password FROM tb_users WHERE id = %s AND activo = 1", (id_cuenta,))
+        cursor.execute("SELECT id, name, rol, password, email, email_verified_at FROM tb_users WHERE id = %s AND activo = 1",
+                       (id_cuenta,))
         u = cursor.fetchone()
         if not u:
             return jsonify({"error": "Cuenta no encontrada"}), 404
@@ -257,12 +259,26 @@ def cambiar_password_propia(id_cuenta):
         if verificar_password(nueva, u["password"]):
             return jsonify({"error": "La contraseña nueva debe ser distinta de la actual."}), 400
 
+        # Con correo de seguridad ligado, el cambio exige el código que llegó a ese correo.
+        correo_ligado = u["email"] if u.get("email") and u.get("email_verified_at") else None
+        if correo_ligado:
+            ok, error_codigo, _ = verificacion.verificar(id_cuenta, "password", data.get("codigo"))
+            if not ok:
+                return jsonify({"error": error_codigo, "requiere_codigo": True}), 400
+
         cursor.execute(
             "UPDATE tb_users SET password = %s, remember_token = NULL, updated_at = NOW() WHERE id = %s",
             (hash_password(nueva), id_cuenta),
         )
         conexion.commit()
-        auditar("perfil.password", id=id_cuenta)
+        auditar("perfil.password", id=id_cuenta, con_codigo=bool(correo_ligado))
+        if correo_ligado:
+            try:
+                correo.enviar(correo_ligado, "SIGEA: se cambió tu contraseña",
+                              f"Hola {u['name'] or ''},\n\nLa contraseña de tu cuenta de SIGEA se acaba de cambiar.\n"
+                              "Si no fuiste tú, avisa de inmediato a sistemas.\n")
+            except Exception as e:
+                log.warning("No se pudo mandar el aviso de cambio de contraseña: %s", e)
         return jsonify({"success": True})
     except Exception as e:
         if conexion:

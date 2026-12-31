@@ -74,6 +74,9 @@ _REGLAS = [
     (None, r"^/tickets", "Tickets", None),
     (None, r"^/perfil/[^/]+/\d+/foto$", "Perfil", "Foto de perfil"),
     (None, r"^/perfil/[^/]+/\d+/nombre$", "Perfil", "Nombre de la cuenta"),
+    (None, r"^/perfil/usuarios/\d+/correo/codigo$", "Cuentas", "Pidió código para ligar correo"),
+    (None, r"^/perfil/usuarios/\d+/correo/confirmar$", "Cuentas", "Ligó correo de seguridad"),
+    (None, r"/password/codigo$", "Cuentas", "Pidió código para cambiar contraseña"),
     (None, r"/password$", "Cuentas", "Cambio de contraseña"),
     (None, r"^/(usuarios|personal)", "Cuentas", None),
 ]
@@ -82,7 +85,7 @@ _REGLAS = [(m, re.compile(p), mod, acc) for m, p, mod, acc in _REGLAS]
 _VERBO = {"POST": "Crear o guardar", "PUT": "Editar", "PATCH": "Editar", "DELETE": "Eliminar"}
 
 # Llaves que nunca se guardan (contraseñas, tokens, archivos en base64)
-_SENSIBLES = re.compile(r"pass|contra|token|secret|foto|imagen|archivo|base64|firma", re.I)
+_SENSIBLES = re.compile(r"pass|contra|token|secret|foto|imagen|archivo|base64|firma|^actual$|codigo|code|clave_acceso|credencial", re.I)
 
 _CAMPOS_CALIF = ("calificacion", "parcial1", "parcial2", "parcial3", "semestral", "extraordinario")
 _NOMBRE_CAMPO = {"calificacion": "Calificación", "parcial1": "Parcial 1", "parcial2": "Parcial 2",

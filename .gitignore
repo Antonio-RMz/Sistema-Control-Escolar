@@ -16,3 +16,4 @@ logs/
 # Fotos de perfil (las guarda la API; respaldar aparte)
 data/perfil_fotos/
 data/institucion/
+data/verificaciones/
