@@ -29,7 +29,9 @@ from app.routes.estado_cuenta import estado_cuenta_bp
 from app.routes.certificados_inf import certificados_inf_bp
 from app.routes.tickets import tickets_bp
 from app.routes.perfil import perfil_bp
+from app.routes.bitacora import bitacora_bp
 from app.utils.seguridad import registrar_token_api
+from app.utils.bitacora import registrar_bitacora
 import os
 
 
@@ -51,6 +53,9 @@ def create_app():
 
     # Token de servicio (X-API-Token) obligatorio si API_TOKEN está configurado
     registrar_token_api(app)
+
+    # Bitácora de cambios: registra cada POST/PUT/PATCH/DELETE exitoso en tb_bitacora
+    registrar_bitacora(app)
 
     # Registro de Blueprints
     app.register_blueprint(alumnos_bp)
@@ -81,6 +86,7 @@ def create_app():
     app.register_blueprint(certificados_inf_bp)
     app.register_blueprint(tickets_bp)
     app.register_blueprint(perfil_bp)
+    app.register_blueprint(bitacora_bp)
 
     # Iniciar programador de tareas diario (7:00 AM)
     from app.utils.scheduler import iniciar_scheduler
