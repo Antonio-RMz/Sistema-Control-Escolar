@@ -21,13 +21,13 @@ class AsistenciasAlumnosService:
             if not grupo:
                 return {"error": "Grupo no encontrado"}
 
-            # Obtener nivel académico activo de tb_grupo_periodos_captura o tb_grupos
-            cursor.execute("SELECT id_nivel_academico FROM tb_grupo_periodos_captura WHERE id_grupo = %s", (id_grupo,))
-            config_periodo = cursor.fetchone()
-            if config_periodo and config_periodo.get("id_nivel_academico") is not None:
-                grupo["active_level"] = config_periodo["id_nivel_academico"]
-            else:
-                grupo["active_level"] = grupo.get("id_nivel_academico")
+            # Nivel activo = el trimestre que toca HOY por las fechas del grupo (semestral: el del grupo).
+            # No se usa el nivel de Permisos de Captura: ese solo aplica a calificaciones.
+            from app.services.periodos_academico import PeriodoAcademicoService
+            from app.utils.bitacora import ahora_mexico
+            grupo["active_level"] = PeriodoAcademicoService.get_active_level_for_date(
+                grupo["fechaInicio"], grupo["fechaFin"], grupo["id_tipoPeriodo"],
+                grupo.get("id_nivel_academico"), ahora_mexico().date())
 
             fecha_inicio = grupo["fechaInicio"]
             fecha_fin = grupo["fechaFin"]

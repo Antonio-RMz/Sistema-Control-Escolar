@@ -90,7 +90,7 @@ class ReportesAsistenciasBtiService:
     def _cargar_contexto(cursor, id_grupo, desde=None, hasta=None, id_alumno=None, parcial=None, cualquier_plantel=False):
         cursor.execute("""
             SELECT g.id, g.clave, g.fechaInicio, g.fechaFin, g.id_centroTrabajo, g.id_nivel_academico,
-                   g.modalidadHorario, ct.nombre AS nombreCentroTrabajo
+                   g.id_tipoPeriodo, g.modalidadHorario, ct.nombre AS nombreCentroTrabajo
             FROM tb_grupos g
             LEFT JOIN tb_centrotrabajo ct ON ct.id = g.id_centroTrabajo
             WHERE g.id = %s
@@ -138,9 +138,10 @@ class ReportesAsistenciasBtiService:
             rango_fin = min(rango_fin, hasta_d)
         rango_valido = rango_inicio <= rango_fin
 
-        cursor.execute("SELECT id_nivel_academico FROM tb_grupo_periodos_captura WHERE id_grupo = %s", (id_grupo,))
-        cfg = cursor.fetchone()
-        nivel_activo = (cfg or {}).get('id_nivel_academico') or grupo.get('id_nivel_academico')
+        # Nivel que toca por fecha (el de Permisos de Captura solo aplica a calificaciones)
+        from app.services.periodos_academico import PeriodoAcademicoService
+        nivel_activo = PeriodoAcademicoService.get_active_level_for_date(
+            inicio_grupo, fin_grupo, grupo.get('id_tipoPeriodo'), grupo.get('id_nivel_academico'), datetime.date.today())
         nivel_info = None
         if nivel_activo:
             cursor.execute("SELECT id, nombre FROM tb_niveles_academicos WHERE id = %s", (nivel_activo,))
